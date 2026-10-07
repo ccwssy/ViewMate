@@ -2,66 +2,50 @@
 using MediaBrowser.Model.Plugins.UI.Views;
 using ViewMate.Options.Store;
 using ViewMate.Options.UIBaseClasses.Views;
+using ViewMate.Pinyin;
 using System.Threading.Tasks;
 
 namespace ViewMate.Options.View
 {
+    /// <summary>
+    /// 拼音搜索 tab. ContentData carries only the PinyinOptions section; save
+    /// reloads the whole JSON container, replaces its own section, writes it back
+    /// and then syncs the matching PluginConfiguration (XML) fields.
+    /// </summary>
     internal class HomePageView : PluginPageView
     {
-        private readonly PluginInfo _pluginInfo;
         private readonly PluginOptionsStore _store;
 
         public HomePageView(PluginInfo pluginInfo, PluginOptionsStore store)
             : base(pluginInfo.Id)
         {
-            _pluginInfo = pluginInfo;
             _store = store;
-            ContentData = store.GetOptions();
 
-            PluginOptions.AboutOptions.Initialize();
-
-            // Load values from PluginConfiguration
+            var options = store.GetOptions();
+            // PluginConfiguration (XML) is authoritative for the runtime switches.
             var config = Plugin.Instance.Configuration as PluginConfiguration ?? new PluginConfiguration();
-            PluginOptions.IntroSkipOptions.EnableIntroSkip = config.EnableIntroSkip;
-            PluginOptions.IntroSkipOptions.MaxIntroDurationSeconds = config.MaxIntroDurationSeconds;
-            PluginOptions.IntroSkipOptions.MaxCreditsDurationSeconds = config.MaxCreditsDurationSeconds;
-            PluginOptions.PinyinOptions.EnablePinyinSearch = config.EnablePinyinSearch;
-            PluginOptions.PinyinOptions.EnablePinyinSortName = config.EnablePinyinSortName;
-            PluginOptions.IntroSkipOptions.EnableIntroBackfill = config.EnableIntroBackfill;
-            PluginOptions.VersionCheckOptions.EnableVersionCheck = config.EnableVersionCheck;
+            options.PinyinOptions.EnablePinyinSearch = config.EnablePinyinSearch;
+            options.PinyinOptions.EnablePinyinSortName = config.EnablePinyinSortName;
+
+            ContentData = options.PinyinOptions;
         }
 
-        public PluginOptions PluginOptions => ContentData as PluginOptions;
+        private PinyinOptions Options => (PinyinOptions)ContentData;
 
         public override Task<IPluginUIView> OnSaveCommand(string itemId, string commandId, string data)
         {
-            _store.SetOptions(PluginOptions);
+            var options = _store.ReloadOptions();
+            options.PinyinOptions = Options;
+            _store.SetOptions(options);
 
             // Sync values to PluginConfiguration
             var config = Plugin.Instance.Configuration as PluginConfiguration ?? new PluginConfiguration();
-            config.EnableIntroSkip = PluginOptions.IntroSkipOptions.EnableIntroSkip;
-            config.MaxIntroDurationSeconds = PluginOptions.IntroSkipOptions.MaxIntroDurationSeconds;
-            config.MaxCreditsDurationSeconds = PluginOptions.IntroSkipOptions.MaxCreditsDurationSeconds;
-            config.EnablePinyinSearch = PluginOptions.PinyinOptions.EnablePinyinSearch;
-            config.EnablePinyinSortName = PluginOptions.PinyinOptions.EnablePinyinSortName;
-            config.EnableIntroBackfill = PluginOptions.IntroSkipOptions.EnableIntroBackfill;
-            config.EnableVersionCheck = PluginOptions.VersionCheckOptions.EnableVersionCheck;
+            config.EnablePinyinSearch = Options.EnablePinyinSearch;
+            config.EnablePinyinSortName = Options.EnablePinyinSortName;
             Plugin.Instance.UpdateConfiguration(config);
 
             // ── Runtime toggle for PinyinSortName ──
             Plugin.SetPinyinSortNameEnabled(config.EnablePinyinSortName);
-
-            // ── Manual version check ──
-            if (PluginOptions.VersionCheckOptions.TriggerManualCheck)
-            {
-                PluginOptions.VersionCheckOptions.TriggerManualCheck = false;
-                Plugin.Instance.Logger.Info("[VersionCheck] Manual check triggered");
-                Task.Run(async () =>
-                {
-                    await Plugin.CheckForUpdatesAsync(maxRetries: 3, retryDelayMs: 10000);
-                    Plugin.Instance.Logger.Info("[VersionCheck] Manual check complete");
-                });
-            }
 
             return base.OnSaveCommand(itemId, commandId, data);
         }
