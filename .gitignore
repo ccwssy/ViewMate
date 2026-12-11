@@ -44,3 +44,6 @@ log/
 report/
 evidence/
 runs/
+
+# 内部架构文档，不入公共仓库（收尾三件套由本地维护）
+ARCHITECTURE.md
