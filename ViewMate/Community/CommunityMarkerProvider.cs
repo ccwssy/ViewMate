@@ -7,6 +7,7 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
@@ -130,15 +131,14 @@ namespace ViewMate.Community
                     changed = true;
                 }
 
-                // 已有插件标记行并回：只要 Emby 这次会走 SaveChapters（result.Chapters 非 null），
-                // 就把该集现有的 #ECS / #VMDB / #VMCH 一起交回去 —— SaveChapters 是
-                // 「DELETE 该 ItemId 全部行 + 全量 INSERT」，不并回就会把插件（含用户手摆）标记抹掉。
-                if (itemResult.Chapters != null)
+                // 已有章节并回：Emby 的 SaveChapters 是「DELETE 该 ItemId 全部行 + 全量 INSERT」，
+                // 且视频条目在纯元数据刷新时 result.Chapters 里只有本 provider 追加的内容 ——
+                // 必须把该集 Chapters3 里现有的**全部**章节（普通章节 + #ECS / #VMDB / #VMCH）
+                // 一起交回去，否则首次写入会把普通章节整表抹掉。
+                // 返回值只反映插件标记是否有新增：普通章节并回是内容修正，不单独触发写库。
+                if (MergeExistingChapters(item, chapters))
                 {
-                    if (MergeExistingPluginMarkers(item, chapters))
-                    {
-                        changed = true;
-                    }
+                    changed = true;
                 }
 
                 if (!changed)
@@ -147,6 +147,18 @@ namespace ViewMate.Community
                 }
 
                 chapters.Sort((a, b) => a.StartPositionTicks.CompareTo(b.StartPositionTicks));
+
+                // Emby 4.10 的 MetadataService.SaveItem 只看 result.Chapters 是否非 null 就调
+                // SaveChapters，而 SaveChapters 内对 result.MediaStreams 直接 FirstOrDefault、不判空
+                // （MediaStreams 只有 ffprobe 那条 probe 路径才会填，纯元数据刷新时保持 null）。
+                // 视频条目的 result.Chapters 本来恒为 null，是这里写标记把闸门打开的 ——
+                // 不补媒体流，整个条目的元数据保存会被 ArgumentNullException 打断
+                // （日志表现为 Error refreshing item + SaveChapters 栈）。
+                if (itemResult.MediaStreams == null)
+                {
+                    itemResult.MediaStreams = GetStoredMediaStreams(item);
+                }
+
                 itemResult.Chapters = chapters;
                 return ItemUpdateType.MetadataImport;
             }
@@ -337,13 +349,14 @@ namespace ViewMate.Community
         }
 
         /// <summary>
-        /// 把该集现有的插件标记行（#ECS / #VMDB / #VMCH）并回待写列表：
-        /// Emby 的 SaveChapters 是「DELETE 该 ItemId 全部行 + 全量 INSERT」，
-        /// 不并回就会把插件（含用户手摆）标记抹掉。
+        /// 把该集现有的**全部**章节并回待写列表：Emby 的 SaveChapters 是
+        /// 「DELETE 该 ItemId 全部行 + 全量 INSERT」，只并回插件标记会让普通章节
+        /// （Emby / NFO 写入的章节）在每次社区写入时被抹掉。
+        /// 返回值只反映插件标记是否有新增 —— 普通章节并回不单独触发写库。
         /// </summary>
-        private static bool MergeExistingPluginMarkers(BaseItem item, List<ChapterInfo> chapters)
+        private static bool MergeExistingChapters(BaseItem item, List<ChapterInfo> chapters)
         {
-            var added = false;
+            var addedPluginMarker = false;
             try
             {
                 var existing = Plugin.Instance?.ItemRepository?.GetChapters(item);
@@ -361,13 +374,25 @@ namespace ViewMate.Community
 
                     if (!PluginSuffixes.Any(s => row.Name.EndsWith(s, StringComparison.Ordinal)))
                     {
+                        // 普通章节：按 (MarkerType, 起点) 去重后原样并回。
+                        var duplicate = chapters.Any(c => c != null
+                                                          && c.MarkerType == row.MarkerType
+                                                          && c.StartPositionTicks == row.StartPositionTicks);
+                        if (!duplicate)
+                        {
+                            chapters.Add(CloneChapter(row));
+                        }
+
                         continue;
                     }
 
                     // 同一 MarkerType 只留一条：按来源优先级取舍
                     // （手动锁定 > 社区值 #VMDB(2) > 内嵌章节映射 #VMCH(1) > 本地检测值 #ECS(0)）。
                     // 手动锁定的集在前面已整体豁免，走到这里的 #ECS 都是自动检测值。
-                    var clash = chapters.FirstOrDefault(c => c.MarkerType == row.MarkerType);
+                    var clash = chapters.FirstOrDefault(c => c != null
+                                                             && c.MarkerType == row.MarkerType
+                                                             && c.Name != null
+                                                             && PluginSuffixes.Any(s => c.Name.EndsWith(s, StringComparison.Ordinal)));
                     if (clash != null)
                     {
                         if (MarkerPriority(row.Name) <= MarkerPriority(clash.Name))
@@ -378,23 +403,57 @@ namespace ViewMate.Community
                         chapters.Remove(clash);
                     }
 
-                    chapters.Add(new ChapterInfo
-                    {
-                        Name = row.Name,
-                        MarkerType = row.MarkerType,
-                        StartPositionTicks = row.StartPositionTicks,
-                        ImagePath = row.ImagePath,
-                        ImageDateModified = row.ImageDateModified,
-                    });
-                    added = true;
+                    chapters.Add(CloneChapter(row));
+                    addedPluginMarker = true;
                 }
             }
             catch (Exception ex)
             {
-                Logger?.Debug("[Community] 并回既有插件标记失败（忽略）：{0}", ex.Message);
+                Logger?.Debug("[Community] 并回既有章节失败（忽略）：{0}", ex.Message);
             }
 
-            return added;
+            return addedPluginMarker;
+        }
+
+        private static ChapterInfo CloneChapter(ChapterInfo row)
+        {
+            return new ChapterInfo
+            {
+                Name = row.Name,
+                MarkerType = row.MarkerType,
+                StartPositionTicks = row.StartPositionTicks,
+                ImagePath = row.ImagePath,
+                ImageDateModified = row.ImageDateModified,
+            };
+        }
+
+        /// <summary>
+        /// 回填该条目已存的媒体流：SaveChapters 内部对 MediaStreams 直接 FirstOrDefault、
+        /// 不判空，纯元数据刷新时它保持 null；同时 RefreshThumbnailImages 需要视频流才能
+        /// 提章节图。拿不到（条目尚未探测过）时退回空集合，保证 SaveChapters 走完不抛。
+        /// </summary>
+        private static MediaStream[] GetStoredMediaStreams(BaseItem item)
+        {
+            try
+            {
+                var repository = Plugin.Instance?.ItemRepository;
+                if (repository != null && item.InternalId > 0)
+                {
+                    var streams = repository.GetMediaStreams(
+                        new MediaStreamQuery { ItemId = item.InternalId },
+                        CancellationToken.None);
+                    if (streams != null && streams.Count > 0)
+                    {
+                        return streams.ToArray();
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger?.Debug("[Community] 回填媒体流失败（按空集合处理）：{0}", ex.Message);
+            }
+
+            return Array.Empty<MediaStream>();
         }
 
         /// <summary>标记来源优先级：社区值 &gt; 内嵌章节映射 &gt; 本地检测值。</summary>
