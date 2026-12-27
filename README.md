@@ -6,6 +6,40 @@ Emby 媒体服务器插件，提供中文媒体搜索、片头片尾跳过、STR
 
 适配 Emby **4.9.5.0 / 4.10.0.9 / 4.10.0.40 / 4.10.1.0 / 4.10.2.0**，支持 **amd64 / arm64 / Windows**。
 
+## 安装与使用
+
+### 要求
+
+- Emby **4.9.5.0+**（.NET 6）
+- 部署文件：`ViewMate.dll`、`TinyPinyin.dll`
+
+### 全新安装
+
+1. 打开 [Releases](https://github.com/ccwssy/ViewMate/releases/latest)，下载 `ViewMate.dll` 和 `TinyPinyin.dll`
+2. 停止 Emby
+3. 将两个 DLL 放入 Emby 插件目录（Docker 默认 `/config/plugins/`）
+4. 启动 Emby
+5. 打开 Emby 控制台 → 插件 → 观影助手
+
+```bash
+docker cp ViewMate.dll embyserver:/config/plugins/
+docker cp TinyPinyin.dll embyserver:/config/plugins/
+docker stop embyserver
+docker start embyserver
+```
+
+启动日志出现 `Loading ViewMate, Version=...` 即加载成功。
+
+### 升级安装
+
+停止 Emby → 用新版两个 DLL 覆盖插件目录 → 启动 Emby。
+
+> 替换 DLL 后需重启 Emby；请使用停止后再启动，不要使用 `docker restart`。
+
+### 使用
+
+在「观影助手」配置页顶部切换模块标签页：总览、拼音搜索、片头尾跳过、STRM 媒体信息、关于。按需开启功能或修改参数后点击「保存」。
+
 ## 功能
 
 ### 总览
