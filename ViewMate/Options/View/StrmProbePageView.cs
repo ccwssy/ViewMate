@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using ViewMate.Options.Store;
 using ViewMate.Options.UIBaseClasses.Views;
@@ -488,7 +489,7 @@ namespace ViewMate.Options.View
                 });
             }
 
-            statusList.Add(new GenericListItem { PrimaryText = Resources.StrmProbe_StatusLogSummary });
+            statusList.Add(new GenericListItem { PrimaryText = BuildLogLevelStatusText() });
 
             var connectivity = StrmProbeStateStore.GetConnectivitySnapshot();
             if (connectivity.Count == 0)
@@ -547,6 +548,56 @@ namespace ViewMate.Options.View
             Options.ReadonlyStatusList = statusList;
             Options.ConnectivityList = connectivityList;
             Options.OperationStatus = op;
+        }
+
+        /// <summary>Emby 调试日志开关读取失败已 Warn 的进程级标记，避免 5 秒轮询刷日志。</summary>
+        private static int _debugLoggingReadWarned;
+
+        /// <summary>
+        /// 状态区「日志级别」行：每次重建状态时实时读取 Emby 的 EnableDebugLevelLogging 开关。
+        /// 读取失败或依赖未注入按「已关闭」语义回退，不抛异常。
+        /// </summary>
+        private static string BuildLogLevelStatusText()
+        {
+            return TryReadEmbyDebugLoggingEnabled()
+                ? Resources.StrmProbe_StatusLogSummaryDebugOn
+                : Resources.StrmProbe_StatusLogSummaryDebugOff;
+        }
+
+        private static bool TryReadEmbyDebugLoggingEnabled()
+        {
+            try
+            {
+                var configurationManager = Plugin.Instance?.ConfigurationManager;
+                if (configurationManager == null)
+                {
+                    WarnDebugLoggingReadFailedOnce("ConfigurationManager 不可用");
+                    return false;
+                }
+
+                var configuration = configurationManager.Configuration;
+                if (configuration == null)
+                {
+                    WarnDebugLoggingReadFailedOnce("ServerConfiguration 不可用");
+                    return false;
+                }
+
+                return configuration.EnableDebugLevelLogging;
+            }
+            catch (Exception ex)
+            {
+                WarnDebugLoggingReadFailedOnce(StrmProbeUrl.SanitizeForLog(ex.Message));
+                return false;
+            }
+        }
+
+        /// <summary>同一进程内读取失败只 Warn 首次；无 logger 时不消耗标记。</summary>
+        private static void WarnDebugLoggingReadFailedOnce(string reason)
+        {
+            var logger = Plugin.Instance?.Logger;
+            if (logger == null) return;
+            if (Interlocked.Exchange(ref _debugLoggingReadWarned, 1) != 0) return;
+            logger.Warn("[StrmProbe] 读取 Emby 调试日志开关失败，日志级别行按已关闭显示：{0}", reason);
         }
 
         /// <summary>定时轮撞库扫描被跳过后的待补跑状态行：仅未过期待补跑时显示。</summary>

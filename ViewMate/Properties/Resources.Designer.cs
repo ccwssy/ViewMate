@@ -3375,11 +3375,19 @@ namespace ViewMate.Properties {
             }
         }
         /// <summary>
-        ///   查找类似 日志级别：单条成功 Debug ｜ 每轮汇总 Info ｜ 失败 Warn 的本地化字符串。
+        ///   查找类似 日志级别：单条成功 Debug ｜ 每轮汇总 Info ｜ 失败 Warn（Emby 调试日志：已开启，Debug 行会落盘） 的本地化字符串。
         /// </summary>
-        public static string StrmProbe_StatusLogSummary {
+        public static string StrmProbe_StatusLogSummaryDebugOn {
             get {
-                return ResourceManager.GetString("StrmProbe_StatusLogSummary", resourceCulture);
+                return ResourceManager.GetString("StrmProbe_StatusLogSummaryDebugOn", resourceCulture);
+            }
+        }
+        /// <summary>
+        ///   查找类似 日志级别：单条成功 Debug ｜ 每轮汇总 Info ｜ 失败 Warn（Emby 调试日志：已关闭，成功单条 Debug 不落盘） 的本地化字符串。
+        /// </summary>
+        public static string StrmProbe_StatusLogSummaryDebugOff {
+            get {
+                return ResourceManager.GetString("StrmProbe_StatusLogSummaryDebugOff", resourceCulture);
             }
         }
         /// <summary>
