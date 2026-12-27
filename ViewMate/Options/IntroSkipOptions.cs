@@ -107,5 +107,12 @@ namespace ViewMate.Options
         /// 视图侧每次构造/保存后由 ApplyCommunityStatus() 覆盖。
         /// </summary>
         public StatusItem CommunityStatus { get; set; } = new StatusItem();
+
+        /// <summary>
+        /// 「元数据下载器」里未勾选 ViewMate Provider 的媒体库只读状态行（全部已勾选时显示「全部已勾选」）。
+        /// 同 CommunityStatus：必须非 null（隐藏 spinner），视图构造/保存后由 ApplyCommunityStatus() 覆盖，
+        /// 属渲染态字段，保存时不落盘。
+        /// </summary>
+        public StatusItem ProviderCoverageStatus { get; set; } = new StatusItem();
     }
 }

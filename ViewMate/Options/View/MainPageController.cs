@@ -39,6 +39,7 @@ namespace ViewMate.Options.View
             {
                 new PinyinSearchPageController(pluginInfo, mainOptionsStore),
                 new IntroSkipPageController(pluginInfo, mainOptionsStore),
+                new StrmProbePageController(pluginInfo, mainOptionsStore),
                 new AboutPageController(pluginInfo, mainOptionsStore),
             };
         }
