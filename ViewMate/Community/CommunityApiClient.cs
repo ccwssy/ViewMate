@@ -1,8 +1,8 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -17,6 +17,11 @@ namespace ViewMate.Community
     /// 绝不上抛到 Emby 的元数据刷新管线。
     /// 出站域名写死：api.theintrodb.org / api.introdb.app。
     /// TheIntroDB 走 v4：v2/v3 已冻结（只剩 GET /media 且不再扩展），v3 于 2027-01-18 00:00:00 GMT 关停。
+    ///
+    /// 失败语义（P0-2）：成功解析与 404 未命中才写 6h 负缓存；429/5xx/超时/异常只返回本次结果、
+    /// 不毒化缓存。某源收到 429 后按源熔断 <see cref="RateLimitPause"/>（响应带 Retry-After 则取之），
+    /// 窗口内直接跳过该源（不发请求、不写缓存、不逐条刷日志），到期自动恢复。
+    /// 同 cacheKey 并发查询合并为一次 HTTP；全模块 HTTP 并发受 <see cref="HttpConcurrencyGate"/> 限制。
     /// </summary>
     internal static class CommunityApiClient
     {
@@ -24,6 +29,24 @@ namespace ViewMate.Community
         internal const string IntroDbBase = "https://api.introdb.app";
 
         private const int TimeoutMs = 10000;
+
+        /// <summary>全模块同时在飞的 HTTP 请求上限（两源共用同一把闸）。</summary>
+        internal const int MaxConcurrentHttpRequests = 2;
+
+        /// <summary>某源收到 429 后的默认熔断时长（响应带 Retry-After 时以 Retry-After 为准）。</summary>
+        internal static readonly TimeSpan RateLimitPause = TimeSpan.FromMinutes(10);
+
+        /// <summary>同一源的异常 Warn 最短间隔（429 熔断 Warn 另有「每周期 1 条」规则）。</summary>
+        internal static readonly TimeSpan FailureWarnInterval = TimeSpan.FromMinutes(10);
+
+        private static readonly SemaphoreSlim HttpConcurrencyGate =
+            new SemaphoreSlim(MaxConcurrentHttpRequests, MaxConcurrentHttpRequests);
+
+        private static readonly ConcurrentDictionary<string, Lazy<Task<QueryOutcome>>> InFlight =
+            new ConcurrentDictionary<string, Lazy<Task<QueryOutcome>>>(StringComparer.Ordinal);
+
+        private static readonly ConcurrentDictionary<string, SourceCircuitState> Circuits =
+            new ConcurrentDictionary<string, SourceCircuitState>(StringComparer.Ordinal);
 
         private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
         {
@@ -67,8 +90,107 @@ namespace ViewMate.Community
             public IntroDbSegment post_credits { get; set; }
         }
 
+        /// <summary>单次请求的归类结果。</summary>
+        private enum RequestStatus
+        {
+            Success,
+            NotFound,
+            RateLimited,
+            UpstreamError,
+            Timeout,
+            Exception,
+        }
+
+        private sealed class HttpFetchResult
+        {
+            internal RequestStatus Status { get; set; }
+
+            internal string Body { get; set; }
+        }
+
+        private sealed class QueryOutcome
+        {
+            internal QueryOutcome(CommunityLookupResult result, bool cacheable)
+            {
+                Result = result;
+                Cacheable = cacheable;
+            }
+
+            internal CommunityLookupResult Result { get; }
+
+            /// <summary>是否允许写入 6h 缓存（成功解析 / 404 未命中为 true）。</summary>
+            internal bool Cacheable { get; }
+        }
+
+        /// <summary>按源熔断状态（每源一份，锁内更新）。</summary>
+        private sealed class SourceCircuitState
+        {
+            private readonly object _gate = new object();
+            private DateTime _blockedUntilUtc = DateTime.MinValue;
+            private bool _warnedThisCycle;
+            private int _rateLimitCount;
+            private DateTime _lastFailureWarnUtc = DateTime.MinValue;
+
+            internal bool TryGetPause(DateTime nowUtc, out DateTime resumeUtc)
+            {
+                lock (_gate)
+                {
+                    if (_blockedUntilUtc > nowUtc)
+                    {
+                        resumeUtc = _blockedUntilUtc;
+                        return true;
+                    }
+
+                    // 熔断到期 → 自动恢复并开启新周期（下个周期第一条 429 才会再 Warn）。
+                    if (_blockedUntilUtc != DateTime.MinValue)
+                    {
+                        _blockedUntilUtc = DateTime.MinValue;
+                        _warnedThisCycle = false;
+                    }
+
+                    resumeUtc = DateTime.MinValue;
+                    return false;
+                }
+            }
+
+            internal void RegisterRateLimit(DateTime nowUtc, TimeSpan pause, out bool shouldWarn, out DateTime resumeUtc, out int count)
+            {
+                lock (_gate)
+                {
+                    _rateLimitCount++;
+                    count = _rateLimitCount;
+                    var until = nowUtc + pause;
+                    if (until > _blockedUntilUtc)
+                    {
+                        _blockedUntilUtc = until;
+                    }
+
+                    resumeUtc = _blockedUntilUtc;
+                    shouldWarn = !_warnedThisCycle;
+                    _warnedThisCycle = true;
+                }
+            }
+
+            internal bool TryPassFailureWarn(DateTime nowUtc, TimeSpan interval)
+            {
+                lock (_gate)
+                {
+                    if (nowUtc - _lastFailureWarnUtc < interval)
+                    {
+                        return false;
+                    }
+
+                    _lastFailureWarnUtc = nowUtc;
+                    return true;
+                }
+            }
+        }
+
         /// <summary>
         /// 带缓存查询：命中 6h 缓存（含负缓存）直接返回，不产生任何 HTTP 请求。
+        /// 熔断中的源直接跳过；同 cacheKey 的并发查询合并为一次 HTTP。
+        /// 取消语义：等待方取消只取消自己的等待（立即返回未命中、不写缓存），
+        /// 不会打断共享请求 —— 共享请求受 10 秒超时约束，结果仍会写入缓存给其它等待方。
         /// </summary>
         internal static async Task<CommunityLookupResult> QueryAsync(
             CommunityIdentity identity,
@@ -88,19 +210,74 @@ namespace ViewMate.Community
                 return cached;
             }
 
-            var result = string.Equals(identity.Source, CommunitySources.IntroDb, StringComparison.Ordinal)
-                ? await QueryIntroDbAsync(identity, logger, cancellationToken).ConfigureAwait(false)
-                : await QueryTheIntroDbAsync(identity, apiKey, logger, cancellationToken).ConfigureAwait(false);
+            if (CircuitState(identity.Source).TryGetPause(DateTime.UtcNow, out _))
+            {
+                // 熔断窗口内：不发请求、不写缓存、不逐条刷日志。
+                var paused = NotFound(identity, "source paused (rate limited)");
+                paused.RateLimited = true;
+                return paused;
+            }
 
-            CommunityDiskCache.Set(identity.CacheKey, result, logger);
-            return result;
+            var lazy = InFlight.GetOrAdd(
+                identity.CacheKey,
+                key => new Lazy<Task<QueryOutcome>>(
+                    () => ExecuteSharedAsync(identity, apiKey, logger),
+                    LazyThreadSafetyMode.ExecutionAndPublication));
+
+            Task<QueryOutcome> shared;
+            try
+            {
+                shared = lazy.Value;
+            }
+            catch (Exception)
+            {
+                InFlight.TryRemove(identity.CacheKey, out _);
+                throw;
+            }
+
+            try
+            {
+                var outcome = await shared.WaitAsync(cancellationToken).ConfigureAwait(false);
+                return outcome.Result;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                logger?.Debug("[Community] 查询等待被取消（不影响共享请求）：{0}", identity.Title);
+                return NotFound(identity, "canceled");
+            }
+        }
+
+        /// <summary>一次共享查询：发请求 → 按失败语义决定是否写缓存 → 从 in-flight 表摘除。</summary>
+        private static async Task<QueryOutcome> ExecuteSharedAsync(
+            CommunityIdentity identity,
+            string apiKey,
+            ILogger logger)
+        {
+            try
+            {
+                // 共享请求不属于单个等待方：不绑定任何等待方的取消令牌（由 10 秒超时兜底）。
+                var outcome = string.Equals(identity.Source, CommunitySources.IntroDb, StringComparison.Ordinal)
+                    ? await QueryIntroDbAsync(identity, logger, CancellationToken.None).ConfigureAwait(false)
+                    : await QueryTheIntroDbAsync(identity, apiKey, logger, CancellationToken.None).ConfigureAwait(false);
+
+                if (outcome.Cacheable)
+                {
+                    CommunityDiskCache.Set(identity.CacheKey, outcome.Result, logger);
+                }
+
+                return outcome;
+            }
+            finally
+            {
+                InFlight.TryRemove(identity.CacheKey, out _);
+            }
         }
 
         /// <summary>
         /// TheIntroDB：GET {base}/media，id 优先序 tvdb &gt; tmdb &gt; imdb（v4 以 TVDB 为身份）。
         /// query 段全部由 <see cref="BuildTheIntroDbQuery"/> 构造（纯函数），此处只负责发请求与解析。
         /// </summary>
-        private static async Task<CommunityLookupResult> QueryTheIntroDbAsync(
+        private static async Task<QueryOutcome> QueryTheIntroDbAsync(
             CommunityIdentity identity,
             string apiKey,
             ILogger logger,
@@ -109,7 +286,7 @@ namespace ViewMate.Community
             var query = BuildTheIntroDbQuery(identity);
             if (query == null)
             {
-                return NotFound(identity, DescribeQueryMiss(identity));
+                return new QueryOutcome(NotFound(identity, DescribeQueryMiss(identity)), false);
             }
 
             var url = TheIntroDbBase + "/media" + query;
@@ -117,11 +294,11 @@ namespace ViewMate.Community
                 ? null
                 : new Dictionary<string, string> { ["Authorization"] = "Bearer " + apiKey.Trim() };
 
-            var body = await GetStringAsync(url, headers, CommunitySources.TheIntroDb, identity, logger, cancellationToken)
+            var fetched = await GetStringAsync(url, headers, CommunitySources.TheIntroDb, identity, logger, cancellationToken)
                 .ConfigureAwait(false);
-            if (body == null)
+            if (fetched.Status != RequestStatus.Success)
             {
-                return NotFound(identity, "request failed");
+                return Failed(identity, fetched.Status);
             }
 
             TheIntroDbMedia media;
@@ -129,28 +306,27 @@ namespace ViewMate.Community
             {
                 // v4 /media 除片头片尾数据外还有 versions[] / episodes[] 两种形态
                 // （官方 parseMediaResponse 先判 versions 再判 episodes），这里只识别、不消费。
-                using (var document = JsonDocument.Parse(body))
+                using (var document = JsonDocument.Parse(fetched.Body))
                 {
                     var root = document.RootElement;
                     if (HasArrayPayload(root, "versions") || HasArrayPayload(root, "episodes"))
                     {
-                        logger?.Info(
+                        logger?.Debug(
                             "[Community] TheIntroDB 回应为 versions/episodes 形态（非片头片尾数据）：{0}",
                             identity.Title);
-                        return NotFound(identity, "unexpected /media shape");
+                        return new QueryOutcome(NotFound(identity, "unexpected /media shape"), true);
                     }
                 }
 
-                media = JsonSerializer.Deserialize<TheIntroDbMedia>(body, JsonOptions);
+                media = JsonSerializer.Deserialize<TheIntroDbMedia>(fetched.Body, JsonOptions);
             }
             catch (JsonException ex)
             {
-                logger?.Info("[Community] TheIntroDB 回应无法解析：{0}（{1}）", ex.Message, identity.Title);
-                return NotFound(identity, "bad json");
+                logger?.Debug("[Community] TheIntroDB 回应无法解析：{0}（{1}）", ex.Message, identity.Title);
+                return new QueryOutcome(NotFound(identity, "bad json"), false);
             }
 
             var result = BaseResult(identity);
-            result.IntroStartTicks = SelectIntroStart(media?.intro);
             var introSegment = SelectIntro(media?.intro);
             if (introSegment != null)
             {
@@ -171,7 +347,7 @@ namespace ViewMate.Community
                 logger?.Debug("[Community] TheIntroDB 无可用片段：{0}", identity.Title);
             }
 
-            return result;
+            return new QueryOutcome(result, true);
         }
 
         // ── v4 查询串构造（纯函数，便于离线断言）──
@@ -273,36 +449,36 @@ namespace ViewMate.Community
         }
 
         /// <summary>IntroDB：GET {base}/segments，imdb_id 硬门（国产剧无 IMDB 直接跳过）。</summary>
-        private static async Task<CommunityLookupResult> QueryIntroDbAsync(
+        private static async Task<QueryOutcome> QueryIntroDbAsync(
             CommunityIdentity identity,
             ILogger logger,
             CancellationToken cancellationToken)
         {
             if (string.IsNullOrWhiteSpace(identity.ImdbId) || !identity.Season.HasValue || !identity.Episode.HasValue)
             {
-                return NotFound(identity, "introdb requires imdb_id+season+episode");
+                return new QueryOutcome(NotFound(identity, "introdb requires imdb_id+season+episode"), false);
             }
 
             var url = IntroDbBase + "/segments?imdb_id=" + Uri.EscapeDataString(identity.ImdbId)
                       + "&season=" + identity.Season.Value.ToString(CultureInfo.InvariantCulture)
                       + "&episode=" + identity.Episode.Value.ToString(CultureInfo.InvariantCulture);
 
-            var body = await GetStringAsync(url, null, CommunitySources.IntroDb, identity, logger, cancellationToken)
+            var fetched = await GetStringAsync(url, null, CommunitySources.IntroDb, identity, logger, cancellationToken)
                 .ConfigureAwait(false);
-            if (body == null)
+            if (fetched.Status != RequestStatus.Success)
             {
-                return NotFound(identity, "request failed");
+                return Failed(identity, fetched.Status);
             }
 
             IntroDbSegments segments;
             try
             {
-                segments = JsonSerializer.Deserialize<IntroDbSegments>(body, JsonOptions);
+                segments = JsonSerializer.Deserialize<IntroDbSegments>(fetched.Body, JsonOptions);
             }
             catch (JsonException ex)
             {
-                logger?.Info("[Community] IntroDB 回应无法解析：{0}（{1}）", ex.Message, identity.Title);
-                return NotFound(identity, "bad json");
+                logger?.Debug("[Community] IntroDB 回应无法解析：{0}（{1}）", ex.Message, identity.Title);
+                return new QueryOutcome(NotFound(identity, "bad json"), false);
             }
 
             var result = BaseResult(identity);
@@ -321,16 +497,10 @@ namespace ViewMate.Community
 
             result.Found = result.IntroStartTicks.HasValue || result.CreditsStartTicks.HasValue;
             result.Reason = result.Found ? null : "no usable segment";
-            return result;
+            return new QueryOutcome(result, true);
         }
 
         // ── 解析与校验（同口径：start ≥ 0、end > start、credits start < 片长）──
-
-        private static long? SelectIntroStart(List<TheIntroDbSegment> intro)
-        {
-            var pair = SelectIntro(intro);
-            return pair?.Item1;
-        }
 
         private static Tuple<long, long> SelectIntro(List<TheIntroDbSegment> intro)
         {
@@ -417,7 +587,7 @@ namespace ViewMate.Community
 
         // ── HTTP ──
 
-        private static async Task<string> GetStringAsync(
+        private static async Task<HttpFetchResult> GetStringAsync(
             string url,
             Dictionary<string, string> headers,
             string source,
@@ -428,13 +598,17 @@ namespace ViewMate.Community
             var httpClient = Plugin.SharedHttpClient;
             if (httpClient == null)
             {
-                logger?.Info("[Community] IHttpClient 不可用，跳过 {0} 查询", source);
-                return null;
+                WarnThrottled(source, logger, "[Community] IHttpClient 不可用，跳过 {0} 查询：{1}", source, identity?.Title);
+                return new HttpFetchResult { Status = RequestStatus.Exception };
             }
 
             var started = DateTime.UtcNow;
+            var enteredGate = false;
             try
             {
+                await HttpConcurrencyGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                enteredGate = true;
+
                 var options = new HttpRequestOptions
                 {
                     Url = url,
@@ -471,45 +645,58 @@ namespace ViewMate.Community
                     if (status == 404)
                     {
                         logger?.Debug("[Community] {0} 404 未命中：{1}（{2}ms）", source, identity?.Title, elapsed);
-                        return null;
+                        return new HttpFetchResult { Status = RequestStatus.NotFound };
                     }
 
                     if (status == 429)
                     {
-                        logger?.Info(
-                            "[Community] {0} 达到额度限制（429{1}）：{2}",
-                            source,
-                            DescribeLimitCode(body),
-                            identity?.Title);
-                        return null;
+                        var pause = ParseRetryAfter(response.Headers) ?? RateLimitPause;
+                        var now = DateTime.UtcNow;
+                        CircuitState(source).RegisterRateLimit(now, pause, out var shouldWarn, out var resumeUtc, out var count);
+                        if (shouldWarn)
+                        {
+                            logger?.Warn(
+                                "[Community] {0} 达到额度限制（429{1}），暂停该源查询至 {2}（{3:0.#} 分钟后恢复，累计限流 {4} 次）",
+                                source,
+                                DescribeLimitCode(body),
+                                resumeUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+                                pause.TotalMinutes,
+                                count);
+                        }
+
+                        return new HttpFetchResult { Status = RequestStatus.RateLimited };
                     }
 
                     if (status < 200 || status >= 300)
                     {
-                        logger?.Info("[Community] {0} 查询失败 status={1}：{2}", source, status, identity?.Title);
-                        return null;
+                        logger?.Debug("[Community] {0} 查询失败 status={1}：{2}", source, status, identity?.Title);
+                        return new HttpFetchResult { Status = RequestStatus.UpstreamError };
                     }
 
                     logger?.Debug("[Community] {0} 查询成功：{1}（{2}ms）", source, identity?.Title, elapsed);
-                    return body;
+                    return new HttpFetchResult { Status = RequestStatus.Success, Body = body };
                 }
             }
             catch (OperationCanceledException)
             {
                 logger?.Debug("[Community] {0} 查询取消/超时：{1}", source, identity?.Title);
-                return null;
+                return new HttpFetchResult { Status = RequestStatus.Timeout };
             }
             catch (Exception ex)
             {
-                logger?.Info("[Community] {0} 查询异常（已忽略）：{1} — {2}", source, identity?.Title, ex.Message);
-                return null;
+                WarnThrottled(source, logger, "[Community] {0} 查询异常（已忽略）：{1} — {2}", source, identity?.Title, ex.Message);
+                return new HttpFetchResult { Status = RequestStatus.Exception };
+            }
+            finally
+            {
+                if (enteredGate)
+                {
+                    HttpConcurrencyGate.Release();
+                }
             }
         }
 
-        /// <summary>
-        /// 429 回应体的 <c>code</c> 字段取值（提不到返回空串）；命中时前缀「，」，直接拼进日志模板。
-        /// 本方法不得抛异常 —— 回应体可能不是 JSON。
-        /// </summary>
+        /// <summary>429 回应体的 <c>code</c> 字段取值（提不到返回空串）；命中时前缀「，」，直接拼进日志模板。</summary>
         private static string DescribeLimitCode(string body)
         {
             if (string.IsNullOrWhiteSpace(body))
@@ -540,6 +727,97 @@ namespace ViewMate.Community
             }
 
             return string.Empty;
+        }
+
+        /// <summary>读取响应头 Retry-After（秒数或 HTTP 日期）；缺失/非法/非正值返回 null（走默认熔断时长）。</summary>
+        private static TimeSpan? ParseRetryAfter(IDictionary<string, string> headers)
+        {
+            if (headers == null)
+            {
+                return null;
+            }
+
+            string raw = null;
+            foreach (var pair in headers)
+            {
+                if (string.Equals(pair.Key, "Retry-After", StringComparison.OrdinalIgnoreCase))
+                {
+                    raw = pair.Value;
+                    break;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return null;
+            }
+
+            raw = raw.Trim();
+            if (double.TryParse(raw, NumberStyles.Number, CultureInfo.InvariantCulture, out var seconds))
+            {
+                return seconds > 0 ? TimeSpan.FromSeconds(seconds) : (TimeSpan?)null;
+            }
+
+            if (DateTimeOffset.TryParse(
+                    raw,
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AllowWhiteSpaces,
+                    out var untilUtc))
+            {
+                var delta = untilUtc - DateTimeOffset.UtcNow;
+                return delta > TimeSpan.Zero ? delta : (TimeSpan?)null;
+            }
+
+            return null;
+        }
+
+        private static SourceCircuitState CircuitState(string source)
+        {
+            return Circuits.GetOrAdd(source ?? string.Empty, _ => new SourceCircuitState());
+        }
+
+        /// <summary>异常类 Warn：同源 10 分钟最多 1 条 Warn，其余降 Debug（避免逐条刷屏）。</summary>
+        private static void WarnThrottled(string source, ILogger logger, string message, params object[] args)
+        {
+            if (logger == null)
+            {
+                return;
+            }
+
+            if (CircuitState(source).TryPassFailureWarn(DateTime.UtcNow, FailureWarnInterval))
+            {
+                logger.Warn(message, args);
+            }
+            else
+            {
+                logger.Debug(message, args);
+            }
+        }
+
+        /// <summary>非成功请求 → 未命中结果（一律不写缓存）；429 置 RateLimited。</summary>
+        private static QueryOutcome Failed(CommunityIdentity identity, RequestStatus status)
+        {
+            string reason;
+            switch (status)
+            {
+                case RequestStatus.NotFound:
+                    return new QueryOutcome(NotFound(identity, "404 not found"), true);
+                case RequestStatus.RateLimited:
+                    var limited = NotFound(identity, "rate limited");
+                    limited.RateLimited = true;
+                    return new QueryOutcome(limited, false);
+                case RequestStatus.UpstreamError:
+                    reason = "upstream error";
+                    break;
+                case RequestStatus.Timeout:
+                    reason = "timeout";
+                    break;
+                default:
+                    reason = "request exception";
+                    break;
+            }
+
+            return new QueryOutcome(NotFound(identity, reason), false);
         }
 
         // ── 结果构造 ──

@@ -1062,6 +1062,15 @@ Mount Paths:
   <data name="Community_SavedHint" xml:space="preserve">
     <value>社区数据配置已保存</value>
   </data>
+  <data name="Community_ProviderStatusTitle" xml:space="preserve">
+    <value>ViewMate Provider 勾选</value>
+  </data>
+  <data name="Community_Provider_AllChecked" xml:space="preserve">
+    <value>全部已勾选</value>
+  </data>
+  <data name="Community_Provider_Missing" xml:space="preserve">
+    <value>未勾选 ViewMate Provider 的媒体库：{0} 个（{1}）</value>
+  </data>
   <data name="IntroMarker_ManagerButton" xml:space="preserve">
     <value>手动标记校正</value>
   </data>
@@ -1070,5 +1079,371 @@ Mount Paths:
   </data>
   <data name="IntroMarker_ManagerCloseButton" xml:space="preserve">
     <value>关闭</value>
+  </data>
+  <data name="StrmProbe_EditorTitle" xml:space="preserve">
+    <value>STRM 媒体信息</value>
+  </data>
+  <data name="StrmProbe_EditorDescription" xml:space="preserve">
+    <value>预探测 .strm 条目的真实媒体信息（解析 strm 内 URL，调用 Emby ffprobe），写入 Emby 媒体库，起播即用完整 MediaInfo。不改写 strm 文件、不改 URL。</value>
+  </data>
+  <data name="StrmProbe_SectionStatus" xml:space="preserve">
+    <value>运行状态</value>
+  </data>
+  <data name="StrmProbe_SectionConnectivity" xml:space="preserve">
+    <value>服务连通性</value>
+  </data>
+  <data name="StrmProbe_Field_EnableStrmProbe" xml:space="preserve">
+    <value>启用 STRM 媒体信息探测</value>
+  </data>
+  <data name="StrmProbe_Desc_EnableStrmProbe" xml:space="preserve">
+    <value>总开关，默认关闭（关闭时不调度、不监听、不探测）</value>
+  </data>
+  <data name="StrmProbe_Field_AutoProbeOnItemAdded" xml:space="preserve">
+    <value>新入库 STRM 自动探测</value>
+  </data>
+  <data name="StrmProbe_Desc_AutoProbeOnItemAdded" xml:space="preserve">
+    <value>新入库的 .strm 条目延迟几秒后自动探测（需总开关开启）</value>
+  </data>
+  <data name="StrmProbe_Field_EnableScheduledBackfill" xml:space="preserve">
+    <value>定时补全未探测 STRM</value>
+  </data>
+  <data name="StrmProbe_Desc_EnableScheduledBackfill" xml:space="preserve">
+    <value>每日按设定时间补全未探测的 .strm 条目</value>
+  </data>
+  <data name="StrmProbe_Field_ScheduleTime" xml:space="preserve">
+    <value>定时补全时间 (HH:mm)</value>
+  </data>
+  <data name="StrmProbe_Desc_ScheduleTime" xml:space="preserve">
+    <value>推荐 03:00–05:00 低峰时段，避开系统任务扎堆与观影高峰；非法值回退 03:30</value>
+  </data>
+  <data name="StrmProbe_Field_ShowAdvancedSettings" xml:space="preserve">
+    <value>展开高级设置（默认折叠）</value>
+  </data>
+  <data name="StrmProbe_Desc_ShowAdvancedSettings" xml:space="preserve">
+    <value>展开并发、超时、失败冷却、媒体库范围与 URL 变更重探参数</value>
+  </data>
+  <data name="StrmProbe_Field_ProbeConcurrency" xml:space="preserve">
+    <value>并发探测数 (1–4)</value>
+  </data>
+  <data name="StrmProbe_Desc_ProbeConcurrency" xml:space="preserve">
+    <value>同时进行的探测任务数，默认 2</value>
+  </data>
+  <data name="StrmProbe_Field_FailureCooldownHours" xml:space="preserve">
+    <value>失败重试冷却 (小时)</value>
+  </data>
+  <data name="StrmProbe_Desc_FailureCooldownHours" xml:space="preserve">
+    <value>同一路径累计 3 次失败后，冷却期内不再重试，默认 24</value>
+  </data>
+  <data name="StrmProbe_Field_ProbeTimeoutSeconds" xml:space="preserve">
+    <value>单条探测超时 (秒)</value>
+  </data>
+  <data name="StrmProbe_Desc_ProbeTimeoutSeconds" xml:space="preserve">
+    <value>单条 .strm 探测超时，超时归为 Timeout，默认 5</value>
+  </data>
+  <data name="StrmProbe_Field_LibraryScopeFilter" xml:space="preserve">
+    <value>媒体库范围</value>
+  </data>
+  <data name="StrmProbe_Desc_LibraryScopeFilter" xml:space="preserve">
+    <value>只对勾选的媒体库生效；全部不选 = 全部媒体库</value>
+  </data>
+  <data name="StrmProbe_LibraryScope_AllLibraries" xml:space="preserve">
+    <value>全部媒体库</value>
+  </data>
+  <data name="StrmProbe_LibraryScope_SelectedCount" xml:space="preserve">
+    <value>已选 {0} 个媒体库</value>
+  </data>
+  <data name="StrmProbe_LibraryScope_PanelTitle" xml:space="preserve">
+    <value>选择媒体库（多选）</value>
+  </data>
+  <data name="StrmProbe_LibraryScope_SelectAll" xml:space="preserve">
+    <value>全选</value>
+  </data>
+  <data name="StrmProbe_LibraryScope_Clear" xml:space="preserve">
+    <value>清空</value>
+  </data>
+  <data name="StrmProbe_LibraryScope_Empty" xml:space="preserve">
+    <value>暂无可选的媒体库</value>
+  </data>
+  <data name="StrmProbe_LibraryScope_UnknownHint" xml:space="preserve">
+    <value>另有 {0} 项旧配置未匹配到当前媒体库（保存后保留原值）</value>
+  </data>
+  <data name="StrmProbe_Field_ReProbeOnUrlChangeDays" xml:space="preserve">
+    <value>STRM URL 变更后重探 (天，0=关)</value>
+  </data>
+  <data name="StrmProbe_Desc_ReProbeOnUrlChangeDays" xml:space="preserve">
+    <value>条目 URL 哈希变化且距离上次探测满 N 天时自动重探；0=关闭，默认 7</value>
+  </data>
+  <data name="StrmProbe_Field_ManualBackfillLimit" xml:space="preserve">
+    <value>本次最多探测条数（0 = 不限）</value>
+  </data>
+  <data name="StrmProbe_Desc_ManualBackfillLimit" xml:space="preserve">
+    <value>立即补全/强制重探本次最多处理的条目数，0=不限</value>
+  </data>
+  <data name="StrmProbe_Field_TriggerManualBackfill" xml:space="preserve">
+    <value>立即补全未探测 STRM（一次性）</value>
+  </data>
+  <data name="StrmProbe_Desc_TriggerManualBackfill" xml:space="preserve">
+    <value>勾选后点击保存立即执行一轮补全，完成后自动复位</value>
+  </data>
+  <data name="StrmProbe_Field_TriggerManualReprobe" xml:space="preserve">
+    <value>强制重探已有条目（忽略已探，重新 ffprobe）（一次性）</value>
+  </data>
+  <data name="StrmProbe_Desc_TriggerManualReprobe" xml:space="preserve">
+    <value>勾选后点击保存立即对所有 .strm 强制重探（忽略已探测判据），完成后自动复位</value>
+  </data>
+  <data name="StrmProbe_Field_TriggerStopBackfill" xml:space="preserve">
+    <value>停止正在运行的补全任务（一次性）</value>
+  </data>
+  <data name="StrmProbe_Desc_TriggerStopBackfill" xml:space="preserve">
+    <value>勾选后点击保存立即停止当前轮次，完成后自动复位</value>
+  </data>
+  <data name="StrmProbe_Field_EnableInvalidCleanup" xml:space="preserve">
+    <value>启用失效 STRM 清理</value>
+  </data>
+  <data name="StrmProbe_Desc_EnableInvalidCleanup" xml:space="preserve">
+    <value>危险操作，默认关闭。仅已确认失效（同因跨轮次 3 次）才可清理；删除前复核 .strm 内容与记录一致，且路径必须在库目录内</value>
+  </data>
+  <data name="StrmProbe_Field_CleanupRemoveSiblingFiles" xml:space="preserve">
+    <value>一并删除同名附件（nfo / 图片 / 字幕）</value>
+  </data>
+  <data name="StrmProbe_Desc_CleanupRemoveSiblingFiles" xml:space="preserve">
+    <value>删除 .strm 时删除同目录同名附件（nfo / 图片 / 字幕等），不删除文件夹级图片</value>
+  </data>
+  <data name="StrmProbe_Field_CleanupRemoveFolder" xml:space="preserve">
+    <value>目录内无其他视频/STRM 时删除整个文件夹</value>
+  </data>
+  <data name="StrmProbe_Desc_CleanupRemoveFolder" xml:space="preserve">
+    <value>仅当目录内无其他 .strm、无视频/音频文件、剩余文件均为同名附件，且路径足够深时删除整个文件夹</value>
+  </data>
+  <data name="StrmProbe_Field_TriggerManualCleanup" xml:space="preserve">
+    <value>立即清理已确认失效 STRM（一次性）</value>
+  </data>
+  <data name="StrmProbe_Desc_TriggerManualCleanup" xml:space="preserve">
+    <value>勾选后点击保存立即清理已确认失效条目，完成后自动复位</value>
+  </data>
+  <data name="StrmProbe_StatusTitle" xml:space="preserve">
+    <value>STRM 媒体信息</value>
+  </data>
+  <data name="StrmProbe_StatusPending" xml:space="preserve">
+    <value>待探：{0}</value>
+  </data>
+  <data name="StrmProbe_StatusProbed" xml:space="preserve">
+    <value>已探：{0}</value>
+  </data>
+  <data name="StrmProbe_StatusInvalid" xml:space="preserve">
+    <value>失效：{0}</value>
+  </data>
+  <data name="StrmProbe_StatusFailed" xml:space="preserve">
+    <value>失败：{0}</value>
+  </data>
+  <data name="StrmProbe_StatusLastRound" xml:space="preserve">
+    <value>上一轮：{0}</value>
+  </data>
+  <data name="StrmProbe_StatusNoLastRound" xml:space="preserve">
+    <value>上一轮：无</value>
+  </data>
+  <data name="StrmProbe_StatusCurrentRound" xml:space="preserve">
+    <value>当前轮次：{0}</value>
+  </data>
+  <data name="StrmProbe_StatusNextRound" xml:space="preserve">
+    <value>下一次定时补全：{0}</value>
+  </data>
+  <data name="StrmProbe_StatusNoNextRound" xml:space="preserve">
+    <value>下一次定时补全：未启用</value>
+  </data>
+  <data name="StrmProbe_StatusIdle" xml:space="preserve">
+    <value>空闲</value>
+  </data>
+  <data name="StrmProbe_StatusConfirmedInvalid" xml:space="preserve">
+    <value>已确认失效（可清理）：{0}</value>
+  </data>
+  <data name="StrmProbe_StatusOpenInvalidList" xml:space="preserve">
+    <value>查看失效列表</value>
+  </data>
+  <data name="StrmProbe_StatusLastCleanup" xml:space="preserve">
+    <value>上次清理：{0}</value>
+  </data>
+  <data name="StrmProbe_StatusNoCleanup" xml:space="preserve">
+    <value>上次清理：无</value>
+  </data>
+  <data name="StrmProbe_StatusLogSummary" xml:space="preserve">
+    <value>日志级别：单条成功 Debug ｜ 每轮汇总 Info ｜ 失败 Warn</value>
+  </data>
+  <data name="StrmProbe_ConnectivityNone" xml:space="preserve">
+    <value>服务连通性：尚未检查</value>
+  </data>
+  <data name="StrmProbe_ConnectivityRow" xml:space="preserve">
+    <value>{0} · {1} 条 strm · {2}</value>
+  </data>
+  <data name="StrmProbe_ConnectivityOk" xml:space="preserve">
+    <value>正常 {0}ms</value>
+  </data>
+  <data name="StrmProbe_ConnectivityCert" xml:space="preserve">
+    <value>证书异常 {0}ms</value>
+  </data>
+  <data name="StrmProbe_ConnectivityDown" xml:space="preserve">
+    <value>不可达</value>
+  </data>
+  <data name="StrmProbe_RoundLine" xml:space="preserve">
+    <value>{0} ｜ 候选 {1} 成功 {2} 失败 {3} 跳过 {4} 用时 {5}ms</value>
+  </data>
+  <data name="StrmProbe_RoundCanceled" xml:space="preserve">
+    <value>（已取消）</value>
+  </data>
+  <data name="StrmProbe_CleanupLine" xml:space="preserve">
+    <value>{0} ｜ 删除 {1} 跳过 {2} 文件夹 {3}</value>
+  </data>
+  <data name="StrmProbe_Saved" xml:space="preserve">
+    <value>已保存</value>
+  </data>
+  <data name="StrmProbe_Notice_BackfillStarted" xml:space="preserve">
+    <value>已保存，已启动立即补全</value>
+  </data>
+  <data name="StrmProbe_Notice_ReprobeStarted" xml:space="preserve">
+    <value>已保存，已启动强制重探</value>
+  </data>
+  <data name="StrmProbe_Notice_StopRequested" xml:space="preserve">
+    <value>已保存，已请求停止当前轮次</value>
+  </data>
+  <data name="StrmProbe_Notice_CleanupStarted" xml:space="preserve">
+    <value>已保存，已启动失效清理</value>
+  </data>
+  <data name="StrmProbe_Notice_ConflictBackfillReprobe" xml:space="preserve">
+    <value>「立即补全」与「强制重探」互斥，未启动任何轮次，两个字段已复位</value>
+  </data>
+  <data name="StrmProbe_Notice_ServiceNotEnabled" xml:space="preserve">
+    <value>STRM 媒体信息探测未启用，未执行操作</value>
+  </data>
+  <data name="StrmProbe_Notice_CleanupBusy" xml:space="preserve">
+    <value>已有任务正在运行，请稍后再试</value>
+  </data>
+  <data name="StrmProbe_TaskName" xml:space="preserve">
+    <value>STRM 媒体信息补全</value>
+  </data>
+  <data name="StrmProbe_TaskDescription" xml:space="preserve">
+    <value>按 ScheduleTime 定时或手动补全未探测 .strm 条目的媒体信息（调用 Emby ffprobe 并写回媒体库）</value>
+  </data>
+  <data name="StrmProbe_OverviewEnabled" xml:space="preserve">
+    <value>STRM 媒体信息：已启用</value>
+  </data>
+  <data name="StrmProbe_OverviewDisabled" xml:space="preserve">
+    <value>STRM 媒体信息：未启用</value>
+  </data>
+  <data name="StrmProbe_OverviewSecondary" xml:space="preserve">
+    <value>配置入口：上方「STRM 媒体信息」标签页</value>
+  </data>
+  <data name="StrmProbe_DialogTitle" xml:space="preserve">
+    <value>STRM 失效列表</value>
+  </data>
+  <data name="StrmProbe_DialogDescription" xml:space="preserve">
+    <value>「已确认失效」可勾选/删除；「失败（未确认）」仅可查看/搜索/导出，不可删除；正常已探测的 STRM 不出现在任何列表。删除前会重新校验 .strm 内容、路径与探测结果。</value>
+  </data>
+  <data name="StrmProbe_DialogTabConfirmed" xml:space="preserve">
+    <value>已确认失效 ({0})</value>
+  </data>
+  <data name="StrmProbe_DialogTabFailed" xml:space="preserve">
+    <value>失败（未确认） ({0})</value>
+  </data>
+  <data name="StrmProbe_DialogTabAll" xml:space="preserve">
+    <value>全部 ({0})</value>
+  </data>
+  <data name="StrmProbe_StatusRefresh" xml:space="preserve">
+    <value>刷新状态</value>
+  </data>
+  <data name="StrmProbe_StatusRefreshedAt" xml:space="preserve">
+    <value>状态刷新于 {0}</value>
+  </data>
+  <data name="StrmProbe_DialogRejectNotConfirmed" xml:space="preserve">
+    <value>仅「已确认失效」标签支持删除；「失败（未确认）」为只读，不能勾选或删除</value>
+  </data>
+  <data name="StrmProbe_DialogRejected" xml:space="preserve">
+    <value>已拒绝 {0} 条非已确认失效条目（服务端未删除任何非确认项）</value>
+  </data>
+  <data name="StrmProbe_PageInjectHtml" xml:space="preserve">
+    <value>&lt;style&gt;.mainContent.ge-container:has(#EnableStrmProbe) &gt; .verticalSection[data-strm-probe-layout]{display:flex;align-items:flex-start;gap:0 18px} .mainContent.ge-container:has(#EnableStrmProbe) &gt; .verticalSection[data-strm-probe-layout] &gt; .strm-probe-config-left{flex:1.05 1 0;min-width:0} .mainContent.ge-container:has(#EnableStrmProbe) &gt; .verticalSection[data-strm-probe-layout] &gt; .strm-probe-config-right{flex:0.95 1 0;min-width:0} form:has(#EnableStrmProbe),.readOnlyContent:has(#EnableStrmProbe){max-width:none !important} .mainContent.ge-container:has(#EnableStrmProbe) .strm-probe-config-right .listItem,.mainContent.ge-container:has(#EnableStrmProbe) .strm-probe-config-right .listItem-inner,.mainContent.ge-container:has(#EnableStrmProbe) .strm-probe-config-right .listItemBody{height:auto !important;min-height:0 !important;max-height:none !important} .mainContent.ge-container:has(#EnableStrmProbe) .strm-probe-config-right .listItem-inner{overflow:visible !important;align-items:center} .mainContent.ge-container:has(#EnableStrmProbe) .strm-probe-config-right .listItemBody{overflow:visible !important;text-overflow:clip !important} .mainContent.ge-container:has(#EnableStrmProbe) .strm-probe-config-right .listItemBodyText,.mainContent.ge-container:has(#EnableStrmProbe) .strm-probe-config-right .listItemBodyText-nowrap{flex:1 1 auto;min-width:0;white-space:normal !important;overflow:visible !important;text-overflow:clip !important;word-break:break-word !important;overflow-wrap:anywhere} @media (max-width:979px){.mainContent.ge-container:has(#EnableStrmProbe) &gt; .verticalSection[data-strm-probe-layout]{display:block}.mainContent.ge-container:has(#EnableStrmProbe) &gt; .verticalSection[data-strm-probe-layout] &gt; .strm-probe-config-right{margin-top:18px}} .mainContent.ge-container:has(#EnableStrmProbe) .strm-probe-library-scope-carrier &gt; .inputLabel,.mainContent.ge-container:has(#EnableStrmProbe) .strm-probe-library-scope-carrier &gt; .fieldDescription{display:none !important} .mainContent.ge-container:has(#EnableStrmProbe) .strm-probe-library-scope-carrier &gt; #LibraryScopeFilter{position:absolute !important;width:1px !important;height:1px !important;margin:0 !important;padding:0 !important;border:0 !important;opacity:0 !important;pointer-events:none !important;overflow:hidden !important} .strm-probe-library-scope-field{margin-top:4px} .strm-probe-library-scope-label{display:block;color:inherit;font-weight:600;font-size:14px;line-height:1.5;margin-bottom:4px} .strm-probe-library-scope-description{color:#8b8b8b;font-size:12px;line-height:1.6;margin-top:6px} .strm-probe-library-scope-picker{position:relative;width:100%;max-width:420px;box-sizing:border-box;margin-top:6px} .strm-probe-library-scope-toggle{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid #4b4b4b;border-radius:4px;background:#111;color:#e5e5e5;font-size:13.5px;line-height:1.4;text-align:left;cursor:pointer} .strm-probe-library-scope-toggle:focus{outline:none;box-shadow:0 0 0 1px #52a2ff} .strm-probe-library-scope-toggle-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .strm-probe-library-scope-caret{flex:0 0 auto;color:#9a9a9a;font-size:12px} .strm-probe-library-scope-panel{display:none;position:absolute;top:calc(100% + 4px);left:0;right:0;z-index:50;box-sizing:border-box;max-width:100%;max-height:60vh;overflow-y:auto;background:#1d1d1d;border:1px solid #3a3a3a;border-radius:6px;box-shadow:0 8px 28px rgba(0,0,0,.65);padding:6px} .strm-probe-library-scope-panel.strm-probe-library-scope-panel-open{display:block} .strm-probe-library-scope-panel-header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px 7px;border-bottom:1px solid #2c2c2c;margin-bottom:4px;color:#999;font-size:11.5px} .strm-probe-library-scope-panel-title{flex:1 1 auto;min-width:0} .strm-probe-library-scope-actions{display:flex;align-items:center;gap:12px;flex:0 0 auto} .strm-probe-library-scope-action{border:0;background:transparent;padding:0;color:#7fb6ff;font-size:11.5px;cursor:pointer} .strm-probe-library-scope-options{max-width:100%} .strm-probe-library-scope-option{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 10px;border-radius:4px;color:#e6e6e6;font-size:13.5px;cursor:pointer} .strm-probe-library-scope-option:hover{background:#262626} .strm-probe-library-scope-option-name{flex:1 1 auto;min-width:0;white-space:normal;word-break:break-word;overflow-wrap:anywhere} .strm-probe-library-scope-checkbox{flex:0 0 auto;appearance:none;-webkit-appearance:none;position:relative;width:18px;height:18px;margin:0;padding:0;border:2px solid #666;border-radius:3px;background:#101010;cursor:pointer} .strm-probe-library-scope-checkbox:checked{background:#52a2ff;border-color:#52a2ff} .strm-probe-library-scope-checkbox:checked::after{content:'';position:absolute;left:3px;top:0;width:4px;height:9px;border:solid #101010;border-width:0 2.2px 2.2px 0;transform:rotate(45deg)} .strm-probe-library-scope-empty,.strm-probe-library-scope-hint{padding:8px 10px;color:#8b8b8b;font-size:12px;line-height:1.5}&lt;/style&gt;&lt;script type="application/json" id="strm-probe-library-scope-data"&gt;__STRM_PROBE_LIBRARY_SCOPE_PAYLOAD__&lt;/script&gt;&lt;img id="strm-probe-config-marker" src="data:," alt="" style="display:none" onerror="(function () { var stateKey = '__strmProbeConfigLayout'; var leftClass = 'strm-probe-config-left'; var rightClass = 'strm-probe-config-right'; var layoutAttr = 'data-strm-probe-layout'; var markerId = 'strm-probe-config-marker'; var refreshIntervalMs = 5000; var leftColumnSize = 18; var minSectionChildren = 21; var libraryScopeDataId = 'strm-probe-library-scope-data'; var libraryScopeCarrierId = 'LibraryScopeFilter'; var libraryScopeCarrierClass = 'strm-probe-library-scope-carrier'; var libraryScopeFieldClass = 'strm-probe-library-scope-field'; var libraryScopePickerClass = 'strm-probe-library-scope-picker'; var libraryScopePanelClass = 'strm-probe-library-scope-panel'; var libraryScopePanelOpenClass = 'strm-probe-library-scope-panel-open'; var libraryScopeToggleClass = 'strm-probe-library-scope-toggle'; var libraryScopeToggleTextClass = 'strm-probe-library-scope-toggle-text'; var libraryScopeCheckboxClass = 'strm-probe-library-scope-checkbox'; var libraryScopeHintClass = 'strm-probe-library-scope-hint'; var libraryScopeNameAttr = 'data-strm-probe-library-name'; var previousState = window[stateKey]; if (previousState &amp;&amp; typeof previousState.dispose === 'function') { previousState.dispose(); } var state = { observer: null, observerActive: false, timerId: null, intervalMs: refreshIntervalMs, layoutCount: 0, disposed: false, checkTimeoutId: null, libraryScopePanelOpen: false, libraryScopePickerElement: null, focused: (typeof document.hasFocus === 'function') ? document.hasFocus() : true }; function isVisible(element) { return !!element &amp;&amp; !!(element.offsetWidth || element.offsetHeight || element.getClientRects().length); } function findStrmMainContent() { var enableInput = document.getElementById('EnableStrmProbe'); var node = enableInput; while (node &amp;&amp; node !== document.body) { if (node.classList &amp;&amp; node.classList.contains('mainContent')) { return node; } node = node.parentElement; } return null; } function findDirectChildByClass(parentElement, className) { if (!parentElement) { return null; } for (var index = 0; index &lt; parentElement.children.length; index++) { var child = parentElement.children[index]; if (child.classList &amp;&amp; child.classList.contains(className)) { return child; } } return null; } function isLayoutValid(sectionElement) { var leftColumn = findDirectChildByClass(sectionElement, leftClass); var rightColumn = findDirectChildByClass(sectionElement, rightClass); if (!leftColumn || !rightColumn) { return false; } if (leftColumn.children.length === 0 || rightColumn.children.length === 0) { return false; } if (!leftColumn.querySelector('#EnableStrmProbe')) { return false; } if (!rightColumn.querySelector('button[data-data1=StrmRefreshStatus]')) { return false; } if (sectionElement.children.length !== 2) { return false; } return true; } function expandColumnContainers(sectionElement) { var columnContainers = []; for (var index = 0; index &lt; sectionElement.children.length; index++) { var child = sectionElement.children[index]; if (child.classList &amp;&amp; (child.classList.contains(leftClass) || child.classList.contains(rightClass))) { columnContainers.push(child); } } columnContainers.forEach(function (columnContainer) { while (columnContainer.firstChild) { sectionElement.insertBefore(columnContainer.firstChild, columnContainer); } sectionElement.removeChild(columnContainer); }); } function makeElement(tagName, className, textContent) { var element = document.createElement(tagName); if (className) { element.className = className; } if (textContent !== undefined &amp;&amp; textContent !== null) { element.textContent = textContent; } return element; } function readLibraryScopeData() { var dataElement = document.getElementById(libraryScopeDataId); if (!dataElement) { return null; } try { var parsed = JSON.parse(dataElement.textContent || '{}'); if (!parsed || !parsed.libraries || !parsed.labels) { return null; } return parsed; } catch (error) { return null; } } function getLibraryScopeCarrier() { return document.getElementById(libraryScopeCarrierId); } function splitLibraryTokens(value) { return (value || '').split(/[,，]/).map(function (token) { return token.trim(); }).filter(function (token) { return token.length &gt; 0; }); } function libraryMatchesToken(library, token) { var lowerToken = token.toLowerCase(); if (library.name &amp;&amp; library.name.toLowerCase() === lowerToken) { return true; } var matchIds = library.matchIds || []; for (var index = 0; index &lt; matchIds.length; index++) { if ((matchIds[index] || '').toLowerCase() === lowerToken) { return true; } } return false; } function buildLibraryScopeState(data, carrierValue) { var tokens = splitLibraryTokens(carrierValue); var selectedNames = []; var unknownTokens = []; tokens.forEach(function (token) { var matched = null; for (var index = 0; index &lt; data.libraries.length; index++) { if (libraryMatchesToken(data.libraries[index], token)) { matched = data.libraries[index]; break; } } if (matched) { if (selectedNames.indexOf(matched.name) === -1) { selectedNames.push(matched.name); } } else if (unknownTokens.indexOf(token) === -1) { unknownTokens.push(token); } }); return {selectedNames: selectedNames, unknownTokens: unknownTokens}; } function composeLibraryScopeValue(data, selectedNames, unknownTokens) { var parts = []; data.libraries.forEach(function (library) { if (selectedNames.indexOf(library.name) !== -1) { parts.push(library.name); } }); unknownTokens.forEach(function (token) { parts.push(token); }); return parts.join(','); } function formatLibraryScopeSummary(labels, selectedCount) { if (selectedCount === 0) { return labels.allLibraries || ''; } return (labels.selectedCount || '').replace('{0}', String(selectedCount)); } function updateLibraryScopeDisplay(pickerElement) { var data = readLibraryScopeData(); var carrier = getLibraryScopeCarrier(); if (!data || !carrier || !pickerElement) { return; } var current = buildLibraryScopeState(data, carrier.value); var checkboxes = pickerElement.querySelectorAll('.' + libraryScopeCheckboxClass); for (var index = 0; index &lt; checkboxes.length; index++) { var checkbox = checkboxes[index]; checkbox.checked = current.selectedNames.indexOf(checkbox.getAttribute(libraryScopeNameAttr)) !== -1; } var toggleText = pickerElement.querySelector('.' + libraryScopeToggleTextClass); if (toggleText) { toggleText.textContent = formatLibraryScopeSummary(data.labels, current.selectedNames.length); } var hintElement = pickerElement.querySelector('.' + libraryScopeHintClass); if (hintElement) { if (current.unknownTokens.length &gt; 0) { hintElement.textContent = (data.labels.unknownHint || '').replace('{0}', String(current.unknownTokens.length)); hintElement.style.display = ''; } else { hintElement.textContent = ''; hintElement.style.display = 'none'; } } } function writeLibraryScopeCarrier(carrier, value) { if (carrier.value !== value) { carrier.value = value; carrier.dispatchEvent(new Event('input', {bubbles: true})); carrier.dispatchEvent(new Event('change', {bubbles: true})); } } function collectCheckedLibraryNames(pickerElement) { var selectedNames = []; var checkboxes = pickerElement.querySelectorAll('.' + libraryScopeCheckboxClass); for (var index = 0; index &lt; checkboxes.length; index++) { if (checkboxes[index].checked) { selectedNames.push(checkboxes[index].getAttribute(libraryScopeNameAttr)); } } return selectedNames; } function applyCheckedLibraryScope(pickerElement) { var data = readLibraryScopeData(); var carrier = getLibraryScopeCarrier(); if (!data || !carrier || !pickerElement) { return; } var current = buildLibraryScopeState(data, carrier.value); var selectedNames = collectCheckedLibraryNames(pickerElement); writeLibraryScopeCarrier(carrier, composeLibraryScopeValue(data, selectedNames, current.unknownTokens)); updateLibraryScopeDisplay(pickerElement); } function setLibraryScopeChecked(pickerElement, selectedNames) { var data = readLibraryScopeData(); var carrier = getLibraryScopeCarrier(); if (!data || !carrier || !pickerElement) { return; } var checkboxes = pickerElement.querySelectorAll('.' + libraryScopeCheckboxClass); for (var index = 0; index &lt; checkboxes.length; index++) { var checkbox = checkboxes[index]; checkbox.checked = selectedNames.indexOf(checkbox.getAttribute(libraryScopeNameAttr)) !== -1; } applyCheckedLibraryScope(pickerElement); } function setLibraryScopePanelOpen(pickerElement, open) { var panelElement = pickerElement.querySelector('.' + libraryScopePanelClass); var toggleElement = pickerElement.querySelector('.' + libraryScopeToggleClass); if (!panelElement) { return; } if (open) { updateLibraryScopeDisplay(pickerElement); } if (panelElement.classList) { if (open) { panelElement.classList.add(libraryScopePanelOpenClass); } else { panelElement.classList.remove(libraryScopePanelOpenClass); } } if (toggleElement) { toggleElement.setAttribute('aria-expanded', open ? 'true' : 'false'); } state.libraryScopePanelOpen = open; state.libraryScopePickerElement = open ? pickerElement : null; } function closeLibraryScopePanel() { if (!state.libraryScopePickerElement) { state.libraryScopePanelOpen = false; return; } setLibraryScopePanelOpen(state.libraryScopePickerElement, false); } function buildLibraryScopePicker(data, carrier, container) { var originalLabel = findDirectChildByClass(container, 'inputLabel'); var originalDescription = findDirectChildByClass(container, 'fieldDescription'); var fieldElement = makeElement('div', libraryScopeFieldClass, null); fieldElement.appendChild(makeElement('div', 'strm-probe-library-scope-label', originalLabel ? originalLabel.textContent : '')); var pickerElement = makeElement('div', libraryScopePickerClass, null); var toggleElement = makeElement('button', libraryScopeToggleClass, null); toggleElement.setAttribute('type', 'button'); toggleElement.setAttribute('aria-haspopup', 'true'); toggleElement.setAttribute('aria-expanded', 'false'); toggleElement.setAttribute('data-strm-probe-library-scope-toggle', 'toggle'); toggleElement.appendChild(makeElement('span', libraryScopeToggleTextClass, '')); toggleElement.appendChild(makeElement('span', 'strm-probe-library-scope-caret', '▾')); var panelElement = makeElement('div', libraryScopePanelClass, null); panelElement.setAttribute('role', 'dialog'); var headerElement = makeElement('div', 'strm-probe-library-scope-panel-header', null); headerElement.appendChild(makeElement('span', 'strm-probe-library-scope-panel-title', data.labels.panelTitle || '')); var actionsElement = makeElement('span', 'strm-probe-library-scope-actions', null); var selectAllButton = makeElement('button', 'strm-probe-library-scope-action', data.labels.selectAll || ''); selectAllButton.setAttribute('type', 'button'); selectAllButton.setAttribute('data-strm-probe-library-scope-action', 'select-all'); var clearButton = makeElement('button', 'strm-probe-library-scope-action', data.labels.clear || ''); clearButton.setAttribute('type', 'button'); clearButton.setAttribute('data-strm-probe-library-scope-action', 'clear'); actionsElement.appendChild(selectAllButton); actionsElement.appendChild(clearButton); headerElement.appendChild(actionsElement); var optionsElement = makeElement('div', 'strm-probe-library-scope-options', null); if (!data.libraries.length) { optionsElement.appendChild(makeElement('div', 'strm-probe-library-scope-empty', data.labels.empty || '')); } else { data.libraries.forEach(function (library) { var optionElement = makeElement('label', 'strm-probe-library-scope-option', null); optionElement.appendChild(makeElement('span', 'strm-probe-library-scope-option-name', library.name || '')); var checkbox = makeElement('input', libraryScopeCheckboxClass, null); checkbox.setAttribute('type', 'checkbox'); checkbox.setAttribute(libraryScopeNameAttr, library.name || ''); checkbox.addEventListener('change', function () { applyCheckedLibraryScope(pickerElement); }); optionElement.appendChild(checkbox); optionsElement.appendChild(optionElement); }); } var hintElement = makeElement('div', libraryScopeHintClass, null); hintElement.style.display = 'none'; panelElement.appendChild(headerElement); panelElement.appendChild(optionsElement); panelElement.appendChild(hintElement); pickerElement.appendChild(toggleElement); pickerElement.appendChild(panelElement); toggleElement.addEventListener('click', function () { setLibraryScopePanelOpen(pickerElement, !state.libraryScopePanelOpen); }); selectAllButton.addEventListener('click', function () { setLibraryScopeChecked(pickerElement, data.libraries.map(function (library) { return library.name; })); }); clearButton.addEventListener('click', function () { setLibraryScopeChecked(pickerElement, []); }); fieldElement.appendChild(pickerElement); fieldElement.appendChild(makeElement('div', 'strm-probe-library-scope-description', originalDescription ? originalDescription.textContent : '')); container.appendChild(fieldElement); updateLibraryScopeDisplay(pickerElement); return fieldElement; } function ensureLibraryScopePicker() { if (state.disposed) { return false; } var data = readLibraryScopeData(); var carrier = getLibraryScopeCarrier(); if (!data || !carrier) { return false; } var container = carrier.parentElement; if (!container) { return false; } if (container.classList &amp;&amp; !container.classList.contains(libraryScopeCarrierClass)) { container.classList.add(libraryScopeCarrierClass); } var existingField = findDirectChildByClass(container, libraryScopeFieldClass); if (existingField) { var existingPicker = findDirectChildByClass(existingField, libraryScopePickerClass); if (existingPicker) { updateLibraryScopeDisplay(existingPicker); return true; } } var fieldElement = buildLibraryScopePicker(data, carrier, container); var builtPicker = findDirectChildByClass(fieldElement, libraryScopePickerClass); if (state.libraryScopePanelOpen &amp;&amp; builtPicker) { setLibraryScopePanelOpen(builtPicker, true); } return true; } function handleLibraryScopeOutsideClick(event) { if (!state.libraryScopePickerElement) { return; } if (state.libraryScopePickerElement.contains(event.target)) { return; } closeLibraryScopePanel(); } function onLibraryScopeKeyDown(event) { if (event.key === 'Escape') { closeLibraryScopePanel(); } } function applyLayout() { if (state.disposed) { return false; } var mainContent = findStrmMainContent(); if (!mainContent) { return false; } var sectionElement = findDirectChildByClass(mainContent, 'verticalSection'); if (!sectionElement) { return false; } if (isLayoutValid(sectionElement)) { if (sectionElement.getAttribute(layoutAttr) !== '1') { sectionElement.setAttribute(layoutAttr, '1'); } ensureLibraryScopePicker(); return true; } sectionElement.removeAttribute(layoutAttr); expandColumnContainers(sectionElement); var sectionChildren = Array.prototype.slice.call(sectionElement.children); if (sectionChildren.length &lt; minSectionChildren) { return false; } var leftColumn = document.createElement('div'); leftColumn.className = leftClass; var rightColumn = document.createElement('div'); rightColumn.className = rightClass; sectionChildren.slice(0, leftColumnSize).forEach(function (node) { leftColumn.appendChild(node); }); sectionChildren.slice(leftColumnSize).forEach(function (node) { rightColumn.appendChild(node); }); sectionElement.appendChild(leftColumn); sectionElement.appendChild(rightColumn); sectionElement.setAttribute(layoutAttr, '1'); state.layoutCount += 1; ensureLibraryScopePicker(); return true; } function strmPageVisible() { var mainContent = findStrmMainContent(); if (!mainContent || !isVisible(mainContent)) { return false; } return isVisible(mainContent.querySelector('#EnableStrmProbe')); } function markerAlive() { var markerElement = document.getElementById(markerId); return !!markerElement &amp;&amp; markerElement.isConnected; } function canRun() { return !state.disposed &amp;&amp; markerAlive() &amp;&amp; document.visibilityState === 'visible' &amp;&amp; state.focused === true &amp;&amp; strmPageVisible(); } function clickRefreshButton() { var refreshButton = document.querySelector('button[data-data1=StrmRefreshStatus]'); if (refreshButton) { refreshButton.click(); } } function deactivate() { if (state.observer) { state.observer.disconnect(); state.observer = null; } state.observerActive = false; if (state.timerId !== null) { window.clearInterval(state.timerId); state.timerId = null; } } function startTimer() { if (state.timerId !== null) { return; } state.timerId = window.setInterval(function () { if (!canRun()) { deactivate(); return; } applyLayout(); clickRefreshButton(); }, refreshIntervalMs); } function startObserver() { if (state.observerActive || typeof MutationObserver === 'undefined') { return; } state.observer = new MutationObserver(function () { requestCheck(); }); state.observer.observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ['class']}); state.observerActive = true; } function ensureActive() { if (state.disposed) { return; } if (!markerAlive()) { dispose(); return; } if (!canRun()) { deactivate(); return; } applyLayout(); startObserver(); startTimer(); } function requestCheck() { if (state.disposed || state.checkTimeoutId !== null) { return; } state.checkTimeoutId = window.setTimeout(function () { state.checkTimeoutId = null; ensureActive(); }, 60); } function onDocumentClick() { requestCheck(); } function onWindowResize() { requestCheck(); } function onHashChange() { requestCheck(); } function onVisibilityChange() { if (document.visibilityState === 'visible' &amp;&amp; state.focused) { ensureActive(); } else { deactivate(); } } function onWindowFocus() { state.focused = true; ensureActive(); } function onWindowBlur() { state.focused = false; deactivate(); } function dispose() { state.disposed = true; deactivate(); if (state.checkTimeoutId !== null) { window.clearTimeout(state.checkTimeoutId); state.checkTimeoutId = null; } document.removeEventListener('click', onDocumentClick, true); document.removeEventListener('click', handleLibraryScopeOutsideClick, true); document.removeEventListener('keydown', onLibraryScopeKeyDown); window.removeEventListener('resize', onWindowResize); window.removeEventListener('hashchange', onHashChange); document.removeEventListener('visibilitychange', onVisibilityChange); window.removeEventListener('focus', onWindowFocus); window.removeEventListener('blur', onWindowBlur); window.removeEventListener('pagehide', dispose); window.removeEventListener('beforeunload', dispose); if (window[stateKey] === state) { window[stateKey] = null; } } state.dispose = dispose; state.ensureActive = ensureActive; window[stateKey] = state; document.addEventListener('click', onDocumentClick, true); document.addEventListener('click', handleLibraryScopeOutsideClick, true); document.addEventListener('keydown', onLibraryScopeKeyDown); window.addEventListener('resize', onWindowResize); window.addEventListener('hashchange', onHashChange); document.addEventListener('visibilitychange', onVisibilityChange); window.addEventListener('focus', onWindowFocus); window.addEventListener('blur', onWindowBlur); window.addEventListener('pagehide', dispose); window.addEventListener('beforeunload', dispose); ensureActive(); window.setTimeout(ensureActive, 150); window.setTimeout(ensureActive, 600); })()"&gt;</value>
+  </data>
+  <data name="StrmProbe_DialogSearchField" xml:space="preserve">
+    <value>搜索</value>
+  </data>
+  <data name="StrmProbe_DialogSearchDesc" xml:space="preserve">
+    <value>按文件名或路径过滤</value>
+  </data>
+  <data name="StrmProbe_DialogPageInfo" xml:space="preserve">
+    <value>第 {0} / {1} 页（每页 {2} 条，共 {3} 条） ｜ 已选 {4} 条</value>
+  </data>
+  <data name="StrmProbe_DialogPageHeader" xml:space="preserve">
+    <value>列表操作 ｜ {0}</value>
+  </data>
+  <data name="StrmProbe_DialogSelectPage" xml:space="preserve">
+    <value>全选当前页</value>
+  </data>
+  <data name="StrmProbe_DialogUnselectPage" xml:space="preserve">
+    <value>取消全选当前页</value>
+  </data>
+  <data name="StrmProbe_DialogPrevPage" xml:space="preserve">
+    <value>上一页</value>
+  </data>
+  <data name="StrmProbe_DialogNextPage" xml:space="preserve">
+    <value>下一页</value>
+  </data>
+  <data name="StrmProbe_DialogDelete" xml:space="preserve">
+    <value>删除</value>
+  </data>
+  <data name="StrmProbe_DialogDeleteSelected" xml:space="preserve">
+    <value>删除选中 ({0})</value>
+  </data>
+  <data name="StrmProbe_DialogExportCsv" xml:space="preserve">
+    <value>导出列表 CSV</value>
+  </data>
+  <data name="StrmProbe_DialogClose" xml:space="preserve">
+    <value>关闭</value>
+  </data>
+  <data name="StrmProbe_DialogRemoveSiblings" xml:space="preserve">
+    <value>一并删除同名附件（nfo / 图片 / 字幕）</value>
+  </data>
+  <data name="StrmProbe_DialogRemoveSiblingsDesc" xml:space="preserve">
+    <value>仅本次弹窗生效，不保存到配置</value>
+  </data>
+  <data name="StrmProbe_DialogRemoveFolder" xml:space="preserve">
+    <value>目录内无其他视频/STRM 时删除整个文件夹</value>
+  </data>
+  <data name="StrmProbe_DialogRemoveFolderDesc" xml:space="preserve">
+    <value>仅本次弹窗生效，不保存到配置</value>
+  </data>
+  <data name="StrmProbe_DialogHint" xml:space="preserve">
+    <value>删除前会按配置规则校验；「失败（未确认）」不可删除；点「关闭」不执行删除</value>
+  </data>
+  <data name="StrmProbe_DialogEmpty" xml:space="preserve">
+    <value>当前分类暂无条目</value>
+  </data>
+  <data name="StrmProbe_DialogExportDone" xml:space="preserve">
+    <value>已导出 CSV：{0}</value>
+  </data>
+  <data name="StrmProbe_DialogResult" xml:space="preserve">
+    <value>完成：删除 {0} 条，跳过 {1} 条</value>
+  </data>
+  <data name="StrmProbe_DialogBusy" xml:space="preserve">
+    <value>已有任务正在运行，请稍后再试</value>
+  </data>
+  <data name="StrmProbe_DialogSelectHint" xml:space="preserve">
+    <value>已选 {0} 条</value>
+  </data>
+  <data name="StrmProbe_DialogPathOtherVersion" xml:space="preserve">
+    <value>同目录还有其他 .strm 版本</value>
+  </data>
+  <data name="StrmProbe_DialogOtherVersionsSuffix" xml:space="preserve">
+    <value>（同目录还有其他 .strm 版本）</value>
+  </data>
+  <data name="StrmProbe_DialogSelectToggle" xml:space="preserve">
+    <value>勾选</value>
+  </data>
+  <data name="StrmProbe_DialogDeleteOne" xml:space="preserve">
+    <value>单行删除</value>
+  </data>
+  <data name="StrmProbe_DialogNoItems" xml:space="preserve">
+    <value>—</value>
+  </data>
+  <data name="StrmProbe_DialogCsvHeader" xml:space="preserve">
+    <value>path,failKind,confirmedAt</value>
   </data>
 </root>

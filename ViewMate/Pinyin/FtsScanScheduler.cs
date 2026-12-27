@@ -22,6 +22,8 @@ namespace ViewMate.Pinyin
     /// 周期扫描。FTS 写入委托给 FtsIndexWriter，拼音生成委托给
     /// TinyPinyinLoader；WAL checkpoint 的时机（批量写入后用 TRUNCATE，
     /// 周期扫描后用 PASSIVE）在此保持原样。
+    /// 日志降噪（R7）：空闲扫描每 5 分钟只留 1 条 Info（「No pending items」）—— 原前导
+    /// 「No pending items, checking for catch-up items...」已删；繁忙路径（发现追赶项 / 处理 pending）汇总不变。
     /// </summary>
     public class FtsScanScheduler : IDisposable
     {
@@ -197,8 +199,7 @@ namespace ViewMate.Pinyin
 
             if (!TryGetPendingCount(out long totalPending) || totalPending == 0)
             {
-                _logger.Info("[PinyinSearch] No pending items, checking for catch-up items...");
-                // 仅当增量扫描发现 0 个条目时才做追赶扫描
+                // 仅当增量扫描发现 0 个条目时才做追赶扫描（空闲时只落下面 1 条 Info 汇总）
                 if (TryGetCatchUpCount(out long catchUpTotal) && catchUpTotal > 0)
                 {
                     _logger.Info("[PinyinSearch] Found {0} catch-up items (missing from incremental scan)", catchUpTotal);

@@ -8,8 +8,9 @@ namespace ViewMate.Options.View
 {
     /// <summary>
     /// 关于 tab。ContentData 是扁平化后的 AboutTabOptions；保存时会重新加载
-    /// 整个 JSON 容器，把版本检查字段与关于列表写回各自的段，
-    /// 然后同步 PluginConfiguration（XML）。
+    /// 整个 JSON 容器，只写回版本检查开关（唯一配置真源 = 观影助手.json；
+    /// 不再双写旧 PluginConfiguration XML）。VersionInfoList / TriggerManualCheck
+    /// 是一次性渲染态字段：展示值视图构造时重建，保存时不落盘（由 PluginOptionsStore 统一清理）。
     /// </summary>
     internal class AboutPageView : PluginPageView
     {
@@ -21,14 +22,15 @@ namespace ViewMate.Options.View
             _store = store;
 
             var options = store.GetOptions();
-            options.AboutOptions.Initialize();
+            var about = new AboutOptions();
+            about.Initialize();
 
-            var config = Plugin.Instance.Configuration as PluginConfiguration ?? new PluginConfiguration();
             ContentData = new AboutTabOptions
             {
-                EnableVersionCheck = config.EnableVersionCheck,
-                TriggerManualCheck = options.VersionCheckOptions.TriggerManualCheck,
-                VersionInfoList = options.AboutOptions.VersionInfoList,
+                EnableVersionCheck = options.VersionCheckOptions?.EnableVersionCheck ?? false,
+                // 一次性触发不落盘：页面每次打开都从未勾选开始（旧 json 残留的 true 在下次保存时清掉）。
+                TriggerManualCheck = false,
+                VersionInfoList = about.VersionInfoList,
             };
         }
 
@@ -37,15 +39,11 @@ namespace ViewMate.Options.View
         public override Task<IPluginUIView> OnSaveCommand(string itemId, string commandId, string data)
         {
             var options = _store.ReloadOptions();
-            options.VersionCheckOptions.EnableVersionCheck = Options.EnableVersionCheck;
-            options.VersionCheckOptions.TriggerManualCheck = Options.TriggerManualCheck;
-            options.AboutOptions.VersionInfoList = Options.VersionInfoList;
+            var versionCheck = options.VersionCheckOptions ?? (options.VersionCheckOptions = new VersionCheckSubOptions());
+            versionCheck.EnableVersionCheck = Options.EnableVersionCheck;
+            // AboutOptions.VersionInfoList（关于列表）与 TriggerManualCheck 是渲染态/一次性字段，
+            // 不写回配置；PluginOptionsStore 保存前统一清理。
             _store.SetOptions(options);
-
-            // 把取值同步到 PluginConfiguration
-            var config = Plugin.Instance.Configuration as PluginConfiguration ?? new PluginConfiguration();
-            config.EnableVersionCheck = Options.EnableVersionCheck;
-            Plugin.Instance.UpdateConfiguration(config);
 
             // ── 手动版本检查 ──
             if (Options.TriggerManualCheck)

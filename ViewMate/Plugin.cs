@@ -4,6 +4,7 @@ using MediaBrowser.Common.Net;
 using MediaBrowser.Common.Plugins;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Plugins;
 using MediaBrowser.Controller.Session;
@@ -13,11 +14,14 @@ using MediaBrowser.Model.Plugins;
 using MediaBrowser.Model.Plugins.UI;
 using MediaBrowser.Model.Serialization;
 using MediaBrowser.Model.Tasks;
+using ViewMate.Options;
 using ViewMate.Common;
+using ViewMate.Community;
 using ViewMate.IntroSkip;
 using ViewMate.Options.Store;
 using ViewMate.Options.View;
 using ViewMate.Pinyin;
+using ViewMate.StrmProbe;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -45,6 +49,8 @@ namespace ViewMate
         public readonly IItemRepository ItemRepository;
         public readonly IUserDataManager UserDataManager;
         public readonly IUserManager UserManager;
+        public readonly IMediaProbeManager MediaProbeManager;
+        public readonly ITaskManager TaskManager;
 
         // ── IntroSkip（片头尾跳过） ──
         /// <summary>
@@ -96,6 +102,49 @@ namespace ViewMate
         // ── IntroMarkerSelfHeal（手动标记自愈） ──
         public static IntroMarkerSelfHealService IntroMarkerSelfHeal { get; private set; }
 
+        // ── StrmProbe（STRM 媒体信息探测与失效清理） ──
+        public static StrmProbeService StrmProbe { get; private set; }
+
+        /// <summary>
+        /// STRM 媒体信息服务的运行时开关/配置应用（照 SetPinyinSortNameEnabled 模式）。
+        /// 可安全重复调用：开启时创建或更新配置，关闭时真停调度/监听/在跑轮次并释放服务；
+        /// 已探测数据与状态文件不回落，重新开启后继续使用。
+        /// </summary>
+        public static void SetStrmProbeConfig(StrmProbeOptions options)
+        {
+            var logger = Instance?.Logger;
+            if (options == null || !options.EnableStrmProbe)
+            {
+                if (StrmProbe != null)
+                {
+                    logger?.Info("[StrmProbe] Disabling (runtime switch off)");
+                    try { StrmProbe.Dispose(); }
+                    catch (Exception ex) { logger?.Warn("[StrmProbe] Dispose failed: {0}", ex.Message); }
+                    StrmProbe = null;
+                }
+                return;
+            }
+
+            if (StrmProbe == null)
+            {
+                var plugin = Instance;
+                if (plugin == null) return;
+                logger?.Info("[StrmProbe] Starting StrmProbeService...");
+                StrmProbe = new StrmProbeService(
+                    plugin.LibraryManager,
+                    plugin.ItemRepository,
+                    plugin.MediaProbeManager,
+                    plugin.TaskManager,
+                    logger,
+                    options);
+                StrmProbe.Start();
+            }
+            else
+            {
+                StrmProbe.UpdateConfig(options);
+            }
+        }
+
         // ── 版本检查 ──
         public static string LatestVersion { get; private set; }
         public static bool HasUpdate { get; private set; }
@@ -113,11 +162,100 @@ namespace ViewMate
             }
         }
 
+        /// <summary>
+        /// 旧 PluginConfiguration（XML）→ Options 的一次性迁移。
+        /// 规则：仅当 Options 字段仍是默认值、且旧 XML 字段不是旧默认值（用户改动过）时，采用旧值；
+        /// Options 里已有非默认值（用户已在观影助手.json 改过）时 Options 优先，不覆盖。
+        /// 迁移完成后置 <see cref="PluginOptions.LegacyConfigurationMigrated"/> 并落盘一次，
+        /// 此后不再执行，避免把之后在 Options 里改回默认的值又被旧 XML 覆盖。
+        /// </summary>
+        private void MigrateLegacyConfiguration()
+        {
+            var store = MainOptionsStore;
+            if (store == null)
+            {
+                return;
+            }
+
+            var options = store.GetOptions() ?? new PluginOptions();
+            if (options.LegacyConfigurationMigrated)
+            {
+                return;
+            }
+
+            var legacy = base.Configuration ?? new PluginConfiguration();
+            var legacyDefaults = new PluginConfiguration();
+            var introSkip = options.IntroSkipOptions ?? (options.IntroSkipOptions = new IntroSkipOptions());
+            var introDefaults = new IntroSkipOptions();
+            var pinyin = options.PinyinOptions ?? (options.PinyinOptions = new ViewMate.Pinyin.PinyinOptions());
+            var pinyinDefaults = new ViewMate.Pinyin.PinyinOptions();
+            var share = options.CommunityShareOptions ?? (options.CommunityShareOptions = new CommunityShareOptions());
+            var shareDefaults = new CommunityShareOptions();
+            var versionCheck = options.VersionCheckOptions ?? (options.VersionCheckOptions = new VersionCheckSubOptions());
+            var versionDefaults = new VersionCheckSubOptions();
+
+            var changed = false;
+            changed |= MigrateBool(legacy.EnableIntroSkip, legacyDefaults.EnableIntroSkip, introSkip.EnableIntroSkip, introDefaults.EnableIntroSkip, value => introSkip.EnableIntroSkip = value);
+            changed |= MigrateInt(legacy.MaxIntroDurationSeconds, legacyDefaults.MaxIntroDurationSeconds, introSkip.MaxIntroDurationSeconds, introDefaults.MaxIntroDurationSeconds, value => introSkip.MaxIntroDurationSeconds = value);
+            changed |= MigrateInt(legacy.MaxCreditsDurationSeconds, legacyDefaults.MaxCreditsDurationSeconds, introSkip.MaxCreditsDurationSeconds, introDefaults.MaxCreditsDurationSeconds, value => introSkip.MaxCreditsDurationSeconds = value);
+            changed |= MigrateBool(legacy.EnableIntroBackfill, legacyDefaults.EnableIntroBackfill, introSkip.EnableIntroBackfill, introDefaults.EnableIntroBackfill, value => introSkip.EnableIntroBackfill = value);
+            changed |= MigrateBool(legacy.EnableCommunityData, legacyDefaults.EnableCommunityData, introSkip.EnableCommunityData, introDefaults.EnableCommunityData, value => introSkip.EnableCommunityData = value);
+            changed |= MigrateBool(legacy.EnableCommunityFetch, legacyDefaults.EnableCommunityFetch, introSkip.EnableCommunityFetch, introDefaults.EnableCommunityFetch, value => introSkip.EnableCommunityFetch = value);
+            changed |= MigrateBool(legacy.EnableCommunityShare, legacyDefaults.EnableCommunityShare, share.EnableCommunityShare, shareDefaults.EnableCommunityShare, value => share.EnableCommunityShare = value);
+            changed |= MigrateString(legacy.TheIntroDbApiKey, legacyDefaults.TheIntroDbApiKey, share.TheIntroDbApiKey, shareDefaults.TheIntroDbApiKey, value => share.TheIntroDbApiKey = value);
+            changed |= MigrateString(legacy.IntroDbApiKey, legacyDefaults.IntroDbApiKey, share.IntroDbApiKey, shareDefaults.IntroDbApiKey, value => share.IntroDbApiKey = value);
+            changed |= MigrateBool(legacy.EnablePinyinSearch, legacyDefaults.EnablePinyinSearch, pinyin.EnablePinyinSearch, pinyinDefaults.EnablePinyinSearch, value => pinyin.EnablePinyinSearch = value);
+            changed |= MigrateBool(legacy.EnablePinyinSortName, legacyDefaults.EnablePinyinSortName, pinyin.EnablePinyinSortName, pinyinDefaults.EnablePinyinSortName, value => pinyin.EnablePinyinSortName = value);
+            changed |= MigrateBool(legacy.EnableVersionCheck, legacyDefaults.EnableVersionCheck, versionCheck.EnableVersionCheck, versionDefaults.EnableVersionCheck, value => versionCheck.EnableVersionCheck = value);
+
+            options.LegacyConfigurationMigrated = true;
+            store.SetOptions(options);
+            Logger?.Info(
+                "[Options] 旧 PluginConfiguration → 观影助手.json 一次性迁移完成：changed={0}（此后以 Options 为唯一真源，旧 XML 只读）",
+                changed);
+        }
+
+        private static bool MigrateBool(bool legacyValue, bool legacyDefault, bool optionValue, bool optionDefault, Action<bool> apply)
+        {
+            if (optionValue != optionDefault || legacyValue == legacyDefault)
+            {
+                return false;
+            }
+
+            apply(legacyValue);
+            return true;
+        }
+
+        private static bool MigrateInt(int legacyValue, int legacyDefault, int optionValue, int optionDefault, Action<int> apply)
+        {
+            if (optionValue != optionDefault || legacyValue == legacyDefault)
+            {
+                return false;
+            }
+
+            apply(legacyValue);
+            return true;
+        }
+
+        private static bool MigrateString(string legacyValue, string legacyDefault, string optionValue, string optionDefault, Action<string> apply)
+        {
+            var legacy = legacyValue ?? string.Empty;
+            var option = optionValue ?? string.Empty;
+            if (!string.Equals(option, optionDefault ?? string.Empty, StringComparison.Ordinal)
+                || string.Equals(legacy, legacyDefault ?? string.Empty, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            apply(legacy);
+            return true;
+        }
+
         public Plugin(IApplicationHost applicationHost, IApplicationPaths applicationPaths, ILogManager logManager,
             IServerConfigurationManager configurationManager,
             ILibraryManager libraryManager, IXmlSerializer xmlSerializer, IItemRepository itemRepository,
             ISessionManager sessionManager, IUserDataManager userDataManager, IUserManager userManager,
-            IHttpClient httpClient)
+            IHttpClient httpClient, IMediaProbeManager mediaProbeManager, ITaskManager taskManager)
             : base(applicationPaths, xmlSerializer)
         {
             Instance = this;
@@ -134,6 +272,8 @@ namespace ViewMate
             UserDataManager = userDataManager;
             UserManager = userManager;
             SharedHttpClient = httpClient;
+            MediaProbeManager = mediaProbeManager;
+            TaskManager = taskManager;
 
             DefaultUICulture = new CultureInfo(configurationManager.Configuration.UICulture);
 
@@ -145,6 +285,11 @@ namespace ViewMate
         public void Run() => Initialize();
         public void Dispose()
         {
+            // 社区缓存节流落盘：插件停止/卸载时把未落盘的内存缓存强制写盘（失败只 Warn）。
+            CommunityDiskCache.Flush(Logger);
+            try { StrmProbe?.Dispose(); }
+            catch (Exception ex) { Logger?.Warn("[StrmProbe] Dispose failed: {0}", ex.Message); }
+            StrmProbe = null;
             IntroMarkerSelfHeal?.Dispose();
             PlaySessionMonitor?.Dispose();
             PinyinSearch?.Dispose();
@@ -153,7 +298,34 @@ namespace ViewMate
 
         private void Initialize()
         {
-            var config = Configuration as PluginConfiguration ?? new PluginConfiguration();
+            // 唯一配置真源 = MainOptionsStore（观影助手.json）；旧 PluginConfiguration（XML）只在首次启动迁移一次。
+            MigrateLegacyConfiguration();
+            var options = MainOptionsStore?.GetOptions() ?? new PluginOptions();
+            var introSkipOptions = options.IntroSkipOptions ?? new IntroSkipOptions();
+            var pinyinOptions = options.PinyinOptions ?? new ViewMate.Pinyin.PinyinOptions();
+            var versionCheckOptions = options.VersionCheckOptions ?? new VersionCheckSubOptions();
+
+            // ── 启动 StrmProbe（若配置中已启用；默认关闭，老配置升级不自动开跑） ──
+            StrmProbeStateStore.SetLogger(Logger);
+            try
+            {
+                var strmOptions = options.StrmProbeOptions;
+                if (strmOptions != null && strmOptions.EnableStrmProbe)
+                {
+                    Logger.Info("[StrmProbe] Starting from configuration...");
+                    SetStrmProbeConfig(strmOptions);
+                }
+                else
+                {
+                    Logger.Info("[StrmProbe] Disabled by configuration");
+                    StrmProbe = null;
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn("[StrmProbe] Initialize failed: {0}", ex.Message);
+                StrmProbe = null;
+            }
 
             // ── 覆盖文件缺失时落一份示例模板 ──
             // 只在插件启动时检查一次，与拼音服务初始化同阶段，且刻意放在 PinyinSearch
@@ -164,11 +336,11 @@ namespace ViewMate
             PinyinOverridesFileService.EnsureSampleTemplateIfMissing();
 
             // ── 启动 IntroSkip（若配置中已启用） ──
-            if (config.EnableIntroSkip)
+            if (introSkipOptions.EnableIntroSkip)
             {
                 Logger.Info("[IntroSkip] Starting PlaySessionMonitor...");
-                PlaySessionMonitor.MaxIntroDurationTicks = TimeSpan.FromSeconds(config.MaxIntroDurationSeconds).Ticks;
-                PlaySessionMonitor.MaxCreditsDurationTicks = TimeSpan.FromSeconds(config.MaxCreditsDurationSeconds).Ticks;
+                PlaySessionMonitor.MaxIntroDurationTicks = TimeSpan.FromSeconds(introSkipOptions.MaxIntroDurationSeconds).Ticks;
+                PlaySessionMonitor.MaxCreditsDurationTicks = TimeSpan.FromSeconds(introSkipOptions.MaxCreditsDurationSeconds).Ticks;
                 PlaySessionMonitor.Start();            }
             else
             {
@@ -176,7 +348,7 @@ namespace ViewMate
             }
 
             // ── 启动 PinyinSearch（若已启用） ──
-            if (config.EnablePinyinSearch)
+            if (pinyinOptions.EnablePinyinSearch)
             {
                 Logger.Info("[PinyinSearch] Starting PinyinSearchService...");
                 PinyinSearch = new PinyinSearchService(LibraryManager, Logger);
@@ -191,7 +363,7 @@ namespace ViewMate
             }
 
             // ── 启动 PinyinSortName（若已启用） ──
-            if (config.EnablePinyinSortName)
+            if (pinyinOptions.EnablePinyinSortName)
             {
                 Logger.Info("[PinyinSortName] Starting PinyinSortNameService...");
                 PinyinSortName = new PinyinSortNameService(LibraryManager, Logger);
@@ -204,7 +376,7 @@ namespace ViewMate
             }
 
             // ── 启动 IntroBackfill（若已启用） ──
-            if (config.EnableIntroBackfill)
+            if (introSkipOptions.EnableIntroBackfill)
             {
                 Logger.Info("[IntroBackfill] Starting IntroBackfillService...");
                 var introBackfill = new IntroBackfillService(ChapterMarkerApi, Logger);
@@ -238,7 +410,7 @@ namespace ViewMate
             IntroMarkerSelfHeal.Start();
 
             // ── 版本检查（延后 5 分钟，最多重试 3 次） ──
-            bool versionCheckEnabled = config.EnableVersionCheck;
+            bool versionCheckEnabled = versionCheckOptions.EnableVersionCheck;
             if (versionCheckEnabled)
             {
                 VersionCheckStatus = ""; // 未开始检查
@@ -309,7 +481,7 @@ namespace ViewMate
         }
 
         public ImageFormat ThumbImageFormat => ImageFormat.Png;
-        public override string Description => $"观影助手 v{Assembly.GetExecutingAssembly().GetName().Version} — 拼音搜索、中文子串搜索、词组级多音字校正、片头片尾跳过、漏集补打、WAL checkpoint";
+        public override string Description => $"观影助手 v{Assembly.GetExecutingAssembly().GetName().Version} — 拼音搜索、中文子串搜索、词组级多音字校正、片头片尾跳过、漏集补打、社区数据增强、STRM 媒体信息探测与失效清理、WAL checkpoint";
         public override Guid Id => _id;
         public sealed override string Name => "观影助手";
         public static Version CurrentVersion => Assembly.GetExecutingAssembly().GetName().Version;
