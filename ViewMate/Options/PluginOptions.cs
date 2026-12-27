@@ -1,4 +1,4 @@
-using Emby.Web.GenericEdit;
+﻿using Emby.Web.GenericEdit;
 using Emby.Web.GenericEdit.Elements;
 using MediaBrowser.Model.Attributes;
 using System.ComponentModel;
@@ -23,7 +23,29 @@ namespace ViewMate.Options
         [DisplayName("STRM 媒体信息")]
         public StrmProbeOptions StrmProbeOptions { get; set; } = new StrmProbeOptions();
 
+        [DisplayName("社区数据配置")]
+        public CommunityShareOptions CommunityShareOptions { get; set; } = new CommunityShareOptions();
+
+        /// <summary>
+        /// 旧 PluginConfiguration（XML）一次性迁移完成标记：置位后迁移规则不再执行，
+        /// 避免把用户之后在 Options 里改回默认的值又被旧 XML 非默认值覆盖。
+        /// </summary>
+        public bool LegacyConfigurationMigrated { get; set; } = false;
+
         [DisplayName("关于")]
         public AboutOptions AboutOptions { get; set; } = new AboutOptions();
+    }
+
+    /// <summary>
+    /// 社区数据「共享本机检测结果」与两把 API key（唯一配置真源 = 观影助手.json 本段）。
+    /// 社区总开关与「自动补打」仍属 <see cref="IntroSkipOptions"/>（片头尾跳过 tab）；本段只承载社区配置弹窗的字段。
+    /// </summary>
+    public class CommunityShareOptions
+    {
+        public bool EnableCommunityShare { get; set; } = false;
+
+        public string TheIntroDbApiKey { get; set; } = string.Empty;
+
+        public string IntroDbApiKey { get; set; } = string.Empty;
     }
 }

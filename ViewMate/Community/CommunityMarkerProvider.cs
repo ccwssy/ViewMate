@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -14,6 +15,7 @@ using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Logging;
 using ViewMate.Common;
 using ViewMate.IntroSkip;
+using ViewMate.Properties;
 
 namespace ViewMate.Community
 {
@@ -27,6 +29,7 @@ namespace ViewMate.Community
     ///      避免 Emby 的「先 DELETE 再全量 INSERT」把插件标记抹掉（自愈要 10 分钟才补回）。
     /// 只有真的要新增标记时才把 Chapters 交回去并返回 MetadataImport ——
     /// 没有任何可写内容时保持原样（返回 None），绝不额外触发 SaveChapters。
+    /// 日志规范：逐条写入/跳过/未命中 Debug；同库同类型的「未勾选 Provider」缺口每窗口最多汇总 1 条 Info。
     /// </summary>
     internal sealed class CommunityMarkerProvider :
         ICustomMetadataProvider<Movie>,
@@ -37,6 +40,15 @@ namespace ViewMate.Community
 
         /// <summary>单集单轮最多追加的标记行（防御性上限）。</summary>
         private const int MaxMarkersPerItem = 8;
+
+        /// <summary>同一库/types 的「未勾选 ViewMate Provider」缺口提示最短间隔（每窗口最多 1 条 Info）。</summary>
+        private static readonly TimeSpan MissingFetcherNoticeInterval = TimeSpan.FromHours(1);
+
+        /// <summary>库选项判断异常（版本差异兜底）的 Warn 最短间隔。</summary>
+        private static readonly TimeSpan FetcherCheckWarnInterval = TimeSpan.FromHours(1);
+
+        private static readonly object NoticeGate = new object();
+        private static readonly Dictionary<string, DateTime> NoticeAtUtc = new Dictionary<string, DateTime>(StringComparer.Ordinal);
 
         private static ILogger Logger => Plugin.Instance?.Logger;
 
@@ -119,7 +131,7 @@ namespace ViewMate.Community
                     if (appended > 0)
                     {
                         changed = true;
-                        Logger?.Info(
+                        Logger?.Debug(
                             "[Community] 内嵌章节映射写入 {0} 行（#VMCH）：{1}",
                             appended,
                             item.Name);
@@ -208,15 +220,7 @@ namespace ViewMate.Community
 
             if (enabledSources.Count == 0)
             {
-                var typeName = item.GetType().Name;
-                var typeOptions = libraryOptions?.GetTypeOptions(typeName);
-                Logger?.Info(
-                    "[Community] 跳过社区查询（库的「元数据下载器」未勾选 ViewMate Provider）：{0}；诊断：typeName={1}，TypeOptions={2}，该类型 fetchers=[{3}]，全部 TypeOptions=[{4}]",
-                    item.Name,
-                    typeName,
-                    libraryOptions?.TypeOptions?.Length ?? -1,
-                    typeOptions == null ? "<null>" : string.Join(",", typeOptions.MetadataFetchers ?? new string[0]),
-                    libraryOptions?.TypeOptions == null ? "<null>" : string.Join(" | ", libraryOptions.TypeOptions.Select(t => t?.Type ?? "<null>")));
+                ReportMissingProviderSkip(item.Name, ResolveLibraryKey(item), item.GetType().Name, libraryOptions, Logger, DateTime.UtcNow);
                 return false;
             }
 
@@ -270,11 +274,11 @@ namespace ViewMate.Community
                             StartPositionTicks = end,
                         });
                         written = true;
-                        Logger?.Info("[Community] 写入社区片头（#VMDB，{0}）：{1}", source, identity.Title);
+                        Logger?.Debug("[Community] 写入社区片头（#VMDB，{0}）：{1}", source, identity.Title);
                     }
                     else
                     {
-                        Logger?.Info("[Community] 丢弃越界片头段（{0}）：{1}", source, identity.Title);
+                        Logger?.Debug("[Community] 丢弃越界片头段（{0}）：{1}", source, identity.Title);
                     }
                 }
 
@@ -293,11 +297,11 @@ namespace ViewMate.Community
                             StartPositionTicks = credits,
                         });
                         written = true;
-                        Logger?.Info("[Community] 写入社区片尾（#VMDB，{0}）：{1}", source, identity.Title);
+                        Logger?.Debug("[Community] 写入社区片尾（#VMDB，{0}）：{1}", source, identity.Title);
                     }
                     else
                     {
-                        Logger?.Info("[Community] 丢弃越界片尾段（{0}）：{1}", source, identity.Title);
+                        Logger?.Debug("[Community] 丢弃越界片尾段（{0}）：{1}", source, identity.Title);
                     }
                 }
 
@@ -333,10 +337,159 @@ namespace ViewMate.Community
             }
             catch (Exception ex)
             {
-                // 版本差异兜底：保守视为未勾选（宁可不查），但把原因写出来便于诊断。
-                Logger?.Info("[Community] 库选项判断失败（按未勾选处理）：{0} — {1}", providerName, ex.Message);
+                // 版本差异兜底：保守视为未勾选（宁可不查），但把原因写出来便于诊断（同源 Warn 限频）。
+                if (TryPassNotice("fetcher-check|" + providerName, FetcherCheckWarnInterval, DateTime.UtcNow))
+                {
+                    Logger?.Warn("[Community] 库选项判断失败（按未勾选处理）：{0} — {1}", providerName, ex.Message);
+                }
+                else
+                {
+                    Logger?.Debug("[Community] 库选项判断失败（按未勾选处理）：{0} — {1}", providerName, ex.Message);
+                }
+
                 return false;
             }
+        }
+
+        /// <summary>
+        /// 「库未勾选 ViewMate Provider」的跳过提示：逐条目只打 Debug；同一库/同一类型按
+        /// <see cref="MissingFetcherNoticeInterval"/> 窗口最多汇总 1 条 Info（不再每条目一条 Info）。
+        /// </summary>
+        internal static void ReportMissingProviderSkip(
+            string itemName,
+            string libraryKey,
+            string typeName,
+            LibraryOptions libraryOptions,
+            ILogger logger,
+            DateTime nowUtc)
+        {
+            logger?.Debug(
+                "[Community] 跳过社区查询（库的「元数据下载器」未勾选 ViewMate Provider）：{0}；库={1}，typeName={2}",
+                itemName,
+                libraryKey,
+                typeName);
+
+            if (!TryPassNotice("missing|" + libraryKey + "|" + typeName, MissingFetcherNoticeInterval, nowUtc))
+            {
+                return;
+            }
+
+            var typeOptions = libraryOptions?.GetTypeOptions(typeName);
+            logger?.Info(
+                "[Community] 库「{0}」类型 {1} 的「元数据下载器」未勾选 ViewMate Provider（{2} / {3}）：该库本类条目的社区查询全部跳过（同库同类型 {4:0} 分钟内不再重复提示）；诊断：TypeOptions={5}，该类型 fetchers=[{6}]，全部 TypeOptions=[{7}]",
+                libraryKey,
+                typeName,
+                TheIntroDbProvider.ProviderName,
+                IntroDbProvider.ProviderName,
+                MissingFetcherNoticeInterval.TotalMinutes,
+                libraryOptions?.TypeOptions?.Length ?? -1,
+                typeOptions == null ? "<null>" : string.Join(",", typeOptions.MetadataFetchers ?? new string[0]),
+                libraryOptions?.TypeOptions == null ? "<null>" : string.Join(" | ", libraryOptions.TypeOptions.Select(t => t?.Type ?? "<null>")));
+        }
+
+        // ── 未勾选 ViewMate Provider 的库（UI 只读状态行与日志同源判断） ──
+
+        /// <summary>
+        /// 列出「元数据下载器」里没勾选任何 ViewMate Provider（TheIntroDB / IntroDB）的媒体库名。
+        /// 判断与 <see cref="IsFetcherEnabled"/> 同源：按库的 LibraryOptions → TypeOptions → MetadataFetchers 查；
+        /// 本 provider 只处理 Movie / Episode 两类条目，任一类勾选了任一 ViewMate Provider 即算已勾选。
+        /// 不硬编码库名/数量/路径，全部运行时取自 <c>ILibraryManager.GetVirtualFolders()</c>。
+        /// </summary>
+        internal static List<string> FindLibrariesWithoutProvider(ILibraryManager libraryManager)
+        {
+            var missing = new List<string>();
+            try
+            {
+                var folders = libraryManager?.GetVirtualFolders();
+                if (folders == null)
+                {
+                    return missing;
+                }
+
+                foreach (var folder in folders)
+                {
+                    if (folder == null || string.IsNullOrWhiteSpace(folder.Name))
+                    {
+                        continue;
+                    }
+
+                    if (!IsProviderEnabledForLibrary(folder.LibraryOptions))
+                    {
+                        missing.Add(folder.Name);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger?.Warn("[Community] 读取媒体库 Provider 勾选状态失败（按无缺口继续）：{0}", ex.Message);
+            }
+
+            return missing;
+        }
+
+        /// <summary>与 <c>BaseItem.IsMetadataFetcherEnabled</c> 同源（Movie / Episode 两类，不做 Person/Playlist 兜底）。</summary>
+        internal static bool IsProviderEnabledForLibrary(LibraryOptions libraryOptions)
+        {
+            var providers = new[] { TheIntroDbProvider.ProviderName, IntroDbProvider.ProviderName };
+            foreach (var typeName in new[] { nameof(Movie), nameof(Episode) })
+            {
+                foreach (var providerName in providers)
+                {
+                    if (IsFetcherEnabledForType(libraryOptions, typeName, providerName))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private static bool IsFetcherEnabledForType(LibraryOptions libraryOptions, string typeName, string providerName)
+        {
+            var fetchers = libraryOptions?.GetTypeOptions(typeName)?.MetadataFetchers;
+            return fetchers != null && fetchers.Any(name => string.Equals(name, providerName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>缺口状态行文案：无缺口「全部已勾选」，否则「未勾选 ViewMate Provider 的媒体库：N 个（库名…）」。</summary>
+        internal static string DescribeMissingProviderLibraries(IList<string> missingLibraryNames)
+        {
+            if (missingLibraryNames == null || missingLibraryNames.Count == 0)
+            {
+                return Resources.Community_Provider_AllChecked;
+            }
+
+            return string.Format(
+                CultureInfo.CurrentCulture,
+                Resources.Community_Provider_Missing,
+                missingLibraryNames.Count,
+                string.Join("、", missingLibraryNames));
+        }
+
+        /// <summary>同 key 的提示按 interval 节流（每个窗口只放行一次）。</summary>
+        private static bool TryPassNotice(string key, TimeSpan interval, DateTime nowUtc)
+        {
+            lock (NoticeGate)
+            {
+                if (NoticeAtUtc.TryGetValue(key, out var last) && nowUtc - last < interval)
+                {
+                    return false;
+                }
+
+                NoticeAtUtc[key] = nowUtc;
+                return true;
+            }
+        }
+
+        private static string ResolveLibraryKey(BaseItem item)
+        {
+            var top = item?.GetTopParent();
+            if (top != null && !string.IsNullOrWhiteSpace(top.Name))
+            {
+                return top.Name;
+            }
+
+            return "<unknown>";
         }
 
         /// <summary>移除同类型、指定后缀的插件标记行。</summary>

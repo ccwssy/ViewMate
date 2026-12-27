@@ -42,6 +42,12 @@ namespace ViewMate.Community
         /// <summary>dry-run 产物文件名（插件数据目录，供校验与维护者查看）。</summary>
         internal const string DryRunFileName = "viewmate-community-share-dryrun.json";
 
+        /// <summary>
+        /// 显式 dry-run 测试模式开关（环境变量）：仅当其为 <c>1</c> 时才把 dry-run 产物写到 plugins 目录；
+        /// 正常运行时只在日志里给汇总，不在生产插件目录落产物（已存在的旧产物也不会被重建或覆盖）。
+        /// </summary>
+        internal const string DryRunArtifactEnvVar = "VIEWMATE_COMMUNITY_SHARE_DRYRUN_ARTIFACT";
+
         public string Name => "共享片头片尾标志到社区";
 
         public string Key => "ViewMateCommunityShare";
@@ -88,12 +94,23 @@ namespace ViewMate.Community
                 progress?.Report(50);
 
                 var path = WriteDryRunFile(bundle, logger);
+                if (path != null)
+                {
+                    logger?.Info(
+                        "[Community] 共享任务（dry-run 测试模式）完成：打包 {0} 条，跳过 {1} 条，产物 {2}",
+                        bundle.Count,
+                        skipped,
+                        path);
+                }
+                else
+                {
+                    logger?.Info(
+                        "[Community] 共享任务（dry-run）完成：打包 {0} 条，跳过 {1} 条（未落盘产物：仅显式测试模式 {2}=1 才写文件）",
+                        bundle.Count,
+                        skipped,
+                        DryRunArtifactEnvVar);
+                }
 
-                logger?.Info(
-                    "[Community] 共享任务（dry-run）完成：打包 {0} 条，跳过 {1} 条，产物 {2}",
-                    bundle.Count,
-                    skipped,
-                    path);
                 await Task.CompletedTask.ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -102,8 +119,8 @@ namespace ViewMate.Community
             }
             catch (Exception ex)
             {
-                // 失败静默：只记一条 Info/Debug，不抛给调度器。
-                logger?.Info("[Community] 共享任务异常（已忽略）：{0}", ex.Message);
+                // 失败静默：只记一条 Warn，不抛给调度器。
+                logger?.Warn("[Community] 共享任务异常（已忽略）：{0}", ex.Message);
             }
         }
 
@@ -153,7 +170,7 @@ namespace ViewMate.Community
             }
             catch (Exception ex)
             {
-                logger?.Info("[Community] 共享任务枚举条目失败：{0}", ex.Message);
+                logger?.Warn("[Community] 共享任务枚举条目失败：{0}", ex.Message);
                 return items;
             }
 
@@ -359,8 +376,20 @@ namespace ViewMate.Community
             return body;
         }
 
+        private static bool IsDryRunArtifactEnabled()
+        {
+            var value = Environment.GetEnvironmentVariable(DryRunArtifactEnvVar);
+            return string.Equals(value?.Trim(), "1", StringComparison.Ordinal);
+        }
+
+        /// <summary>写 dry-run 产物；非显式 dry-run 测试模式直接返回 null（不写文件、不动已有产物）。</summary>
         private static string WriteDryRunFile(List<ShareItem> items, ILogger logger)
         {
+            if (!IsDryRunArtifactEnabled())
+            {
+                return null;
+            }
+
             var bundle = new ShareBundle
             {
                 GeneratedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
@@ -384,7 +413,7 @@ namespace ViewMate.Community
             }
             catch (Exception ex)
             {
-                logger?.Info("[Community] 写入 dry-run 产物失败：{0}", ex.Message);
+                logger?.Warn("[Community] 写入 dry-run 产物失败：{0}", ex.Message);
             }
 
             return path;

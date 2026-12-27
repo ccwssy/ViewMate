@@ -10,8 +10,8 @@ namespace ViewMate.Options.View
 {
     /// <summary>
     /// 拼音搜索 tab。ContentData 只承载 PinyinOptions 段；保存时会重新加载
-    /// 整个 JSON 容器，替换自己那一段后写回，
-    /// 然后同步 PluginConfiguration（XML）中对应的字段。
+    /// 整个 JSON 容器，替换自己那一段后写回（观影助手.json 为唯一配置真源，
+    /// 不再双写旧 PluginConfiguration XML）；渲染态字段由 PluginOptionsStore 保存前统一清理。
     /// </summary>
     internal class PinyinSearchPageView : PluginPageView
     {
@@ -27,12 +27,8 @@ namespace ViewMate.Options.View
             _store = store;
             _overridesFileService = new PinyinOverridesFileService(Plugin.Instance.Logger);
 
+            // 运行时开关以 Options（观影助手.json）为唯一真源，视图直接展示存储值。
             var options = store.GetOptions();
-            // 运行时开关以 PluginConfiguration（XML）为准。
-            var config = Plugin.Instance.Configuration as PluginConfiguration ?? new PluginConfiguration();
-            options.PinyinOptions.EnablePinyinSearch = config.EnablePinyinSearch;
-            options.PinyinOptions.EnablePinyinSortName = config.EnablePinyinSortName;
-
             ContentData = options.PinyinOptions;
             EnsureEditButtonCaption();
             EnsureNotice();
@@ -126,26 +122,15 @@ namespace ViewMate.Options.View
         {
             var options = _store.ReloadOptions();
 
-            // 写回磁盘之前清掉页面的 UI 状态快照 —— MessageStatus 是渲染态
-            // （必须非 null，见 ApplyFileStatus 注释），不该留在插件配置文件里。
-            // SetOptions 在锁内同步序列化，所以先置 null 即保证落盘内容不含该字段；
-            // 返回视图前再由 ApplyFileStatus() 恢复成真实文件状态（否则客户端转圈图标会回来）。
-            // OverridesNotice（语义说明文本载体）同理，属于视图态、不落盘。
-            Options.MessageStatus = null;
-            Options.OverridesNotice = null;
+            // 渲染态字段（MessageStatus / OverridesNotice）由 PluginOptionsStore.SetOptions 统一清空，
+            // 落盘内容不含它们；返回视图前按既有模式重建（否则客户端转圈图标 / 说明文本会消失）。
             options.PinyinOptions = Options;
             _store.SetOptions(options);
             ApplyFileStatus();
             EnsureNotice();
 
-            // 把取值同步到 PluginConfiguration
-            var config = Plugin.Instance.Configuration as PluginConfiguration ?? new PluginConfiguration();
-            config.EnablePinyinSearch = Options.EnablePinyinSearch;
-            config.EnablePinyinSortName = Options.EnablePinyinSortName;
-            Plugin.Instance.UpdateConfiguration(config);
-
-            // ── PinyinSortName 的运行时开关 ──
-            Plugin.SetPinyinSortNameEnabled(config.EnablePinyinSortName);
+            // ── PinyinSortName 的运行时开关（取自刚保存的 Options 值，即时生效） ──
+            Plugin.SetPinyinSortNameEnabled(Options.EnablePinyinSortName);
 
             return base.OnSaveCommand(itemId, commandId, data);
         }

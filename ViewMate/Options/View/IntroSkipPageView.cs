@@ -47,17 +47,10 @@ namespace ViewMate.Options.View
 
             // 用 ReloadOptions() 从磁盘取权威值（GetOptions() 可能返回被历史版本污染的缓存实例）；
             // 再复制一份供本视图使用 —— 视图的渲染期归零、表单回填只动副本，缓存与磁盘不动。
+            // 运行时开关以 Options（观影助手.json）为唯一真源，不再从旧 PluginConfiguration 覆盖。
             var options = _store.ReloadOptions();
             var view = CloneOptions(options.IntroSkipOptions);
             _persistedShowDuration = view.ShowDurationSettings;
-            // 运行时开关以 PluginConfiguration（XML）为准。
-            var config = Plugin.Instance.Configuration as PluginConfiguration ?? new PluginConfiguration();
-            view.EnableIntroSkip = config.EnableIntroSkip;
-            view.MaxIntroDurationSeconds = config.MaxIntroDurationSeconds;
-            view.MaxCreditsDurationSeconds = config.MaxCreditsDurationSeconds;
-            view.EnableIntroBackfill = config.EnableIntroBackfill;
-            view.EnableCommunityData = config.EnableCommunityData;
-            view.EnableCommunityFetch = config.EnableCommunityFetch;
 
             ContentData = view;
 
@@ -177,26 +170,14 @@ namespace ViewMate.Options.View
                 EnableIntroBackfill = Options.EnableIntroBackfill,
                 EnableCommunityData = Options.EnableCommunityData,
                 EnableCommunityFetch = Options.EnableCommunityFetch,
-                // 状态条必须非 null（否则客户端 spinner 永不结束），落盘前清掉，
-                // 写完立刻由 ApplyCommunityStatus() 恢复。
-                CommunityStatus = null,
             };
 
-            Options.CommunityStatus = null;
+            // CommunityStatus/ProviderCoverageStatus 是渲染态字段：clean 不携带它们，
+            // 且 PluginOptionsStore.SetOptions 保存前统一清理，不会落盘。
             options.IntroSkipOptions = clean;
             _store.SetOptions(options);
 
-            var config = Plugin.Instance.Configuration as PluginConfiguration ?? new PluginConfiguration();
-            config.EnableIntroSkip = clean.EnableIntroSkip;
-            config.MaxIntroDurationSeconds = clean.MaxIntroDurationSeconds;
-            config.MaxCreditsDurationSeconds = clean.MaxCreditsDurationSeconds;
-            config.EnableIntroBackfill = clean.EnableIntroBackfill;
-            config.EnableCommunityData = clean.EnableCommunityData;
-            config.EnableCommunityFetch = clean.EnableCommunityFetch;
-            Plugin.Instance.UpdateConfiguration(config);
-
-            // 状态行读的是 PluginConfiguration（XML，运行时权威），必须等 UpdateConfiguration
-            // 之后再刷新 —— 否则刚保存的开关要等下一次渲染才反映到状态行（实测时发现这个顺序缺陷）。
+            // 状态行读的是 Options（刚写盘的最新值），保存后立刻刷新。
             ApplyCommunityStatus();
 
             return base.OnSaveCommand(itemId, commandId, data);
@@ -230,6 +211,7 @@ namespace ViewMate.Options.View
                     Resources.Community_StatusTitle,
                     Resources.Community_StatusDisabled,
                     ItemStatus.None);
+                ApplyProviderCoverageStatus();
                 return;
             }
 
@@ -244,6 +226,21 @@ namespace ViewMate.Options.View
                 Resources.Community_StatusTitle,
                 summary,
                 ItemStatus.Succeeded);
+
+            ApplyProviderCoverageStatus();
+        }
+
+        /// <summary>
+        /// 「元数据下载器」缺口只读状态行：与 CommunityMarkerProvider.IsFetcherEnabled 同源，
+        /// 运行时按 ILibraryManager.GetVirtualFolders() 计算（不硬编码库名/数量/路径）。
+        /// </summary>
+        private void ApplyProviderCoverageStatus()
+        {
+            var missing = CommunityMarkerProvider.FindLibrariesWithoutProvider(Plugin.Instance?.LibraryManager);
+            Options.ProviderCoverageStatus = new StatusItem(
+                Resources.Community_ProviderStatusTitle,
+                CommunityMarkerProvider.DescribeMissingProviderLibraries(missing),
+                missing.Count > 0 ? ItemStatus.Warning : ItemStatus.Succeeded);
         }
 
         private static string DescribeKeys()

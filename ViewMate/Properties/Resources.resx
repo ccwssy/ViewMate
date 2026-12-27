@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <!-- 
     Microsoft ResX Schema 
@@ -1062,6 +1062,15 @@ Mount Paths:
   <data name="Community_SavedHint" xml:space="preserve">
     <value>社区数据配置已保存</value>
   </data>
+  <data name="Community_ProviderStatusTitle" xml:space="preserve">
+    <value>ViewMate Provider 勾选</value>
+  </data>
+  <data name="Community_Provider_AllChecked" xml:space="preserve">
+    <value>全部已勾选</value>
+  </data>
+  <data name="Community_Provider_Missing" xml:space="preserve">
+    <value>未勾选 ViewMate Provider 的媒体库：{0} 个（{1}）</value>
+  </data>
   <data name="IntroMarker_ManagerButton" xml:space="preserve">
     <value>手动标记校正</value>
   </data>
@@ -1169,6 +1178,7 @@ Mount Paths:
   </data>
   <data name="StrmProbe_Desc_ManualBackfillLimit" xml:space="preserve">
     <value>仅立即补全/强制重探手动轮最多处理的条目数；定时轮不受此上限限制，0=不限</value>
+
   </data>
   <data name="StrmProbe_Field_TriggerManualBackfill" xml:space="preserve">
     <value>立即补全未探测 STRM（一次性）</value>
@@ -1245,6 +1255,7 @@ Mount Paths:
   <data name="StrmProbe_AbortReason_NoReachableOrigin" xml:space="preserve">
     <value>无可用来源</value>
   </data>
+
   <data name="StrmProbe_StatusNextRound" xml:space="preserve">
     <value>下一次定时补全：{0}</value>
   </data>

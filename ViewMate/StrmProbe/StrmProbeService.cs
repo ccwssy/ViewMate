@@ -57,7 +57,6 @@ namespace ViewMate.StrmProbe
     {
         internal int Pending { get; set; }
         internal int Probed { get; set; }
-        internal int Invalid { get; set; }
         internal int Failed { get; set; }
         internal int ConfirmedInvalid { get; set; }
 
@@ -67,7 +66,6 @@ namespace ViewMate.StrmProbe
             {
                 Pending = Pending,
                 Probed = Probed,
-                Invalid = Invalid,
                 Failed = Failed,
                 ConfirmedInvalid = ConfirmedInvalid,
             };
@@ -2859,7 +2857,6 @@ namespace ViewMate.StrmProbe
 
             var liveEntries = entries.Where(e => e != null && live.Contains(e.Path)).ToList();
             badges.ConfirmedInvalid = liveEntries.Count(e => e.ConfirmedInvalid);
-            badges.Invalid = badges.ConfirmedInvalid;
             badges.Failed = liveEntries.Count(e => !e.ConfirmedInvalid && e.FailCount > 0);
             return badges;
         }
