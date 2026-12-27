@@ -2,6 +2,7 @@ namespace ViewMate.Options.UIBaseClasses.Store
 {
     using System;
     using System.IO;
+    using System.Text;
 
     using Emby.Web.GenericEdit;
 
@@ -97,9 +98,12 @@ namespace ViewMate.Options.UIBaseClasses.Store
 
             lock (this.lockObj)
             {
+                var json = this.jsonSerializer.SerializeToString(newOptions, new JsonSerializerOptions { Indent = true });
+                json = this.FilterSerializedOptions(json);
                 using (var stream = this.fileSystem.GetFileStream(this.OptionsFilePath, FileOpenMode.Create, FileAccessMode.Write))
+                using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
                 {
-                    this.jsonSerializer.SerializeToStream(newOptions, stream, new JsonSerializerOptions { Indent = true });
+                    writer.Write(json);
                 }
             }
 
@@ -107,6 +111,12 @@ namespace ViewMate.Options.UIBaseClasses.Store
             {
                 this.options = newOptions;
             }
+        }
+
+        /// <summary>写盘前对已序列化 JSON 的统一过滤点（默认原样返回）；子类可在此剔除不落盘的键。</summary>
+        protected virtual string FilterSerializedOptions(string json)
+        {
+            return json;
         }
     }
 }

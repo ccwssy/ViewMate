@@ -223,7 +223,7 @@ docker exec embyserver grep "ViewMate" /config/logs/embyserver.txt
 预期输出：
 
 ```
-Loading ViewMate, Version=1.2.21.1, Culture=neutral, PublicKeyToken=null from /config/plugins/ViewMate.dll
+Loading ViewMate, Version=1.2.22.7, Culture=neutral, PublicKeyToken=null from /config/plugins/ViewMate.dll
 Entry point completed: ViewMate.Plugin
 ```
 

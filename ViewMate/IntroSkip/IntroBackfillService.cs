@@ -43,7 +43,8 @@ namespace ViewMate.IntroSkip
 
         public int BackfillMissing()
         {
-            if (!Plugin.Instance.Configuration.EnableIntroBackfill)
+            // 配置唯一真源 = Options（观影助手.json 的 IntroSkipOptions）；旧 XML 只在启动迁移时读一次。
+            if (Plugin.Instance?.MainOptionsStore?.GetOptions()?.IntroSkipOptions?.EnableIntroBackfill != true)
             {
                 _logger.Info("[IntroBackfill] Disabled by config");
                 return 0;
