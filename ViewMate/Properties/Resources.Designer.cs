@@ -77,6 +77,24 @@ namespace ViewMate.Properties {
                 return ResourceManager.GetString("About_StrmAssistant_Pro", resourceCulture);
             }
         }
+
+        /// <summary>
+        ///   查找类似 刷新状态 的本地化字符串。
+        /// </summary>
+        public static string About_RefreshStatus {
+            get {
+                return ResourceManager.GetString("About_RefreshStatus", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   查找类似 关于页注入脚本 的本地化字符串。
+        /// </summary>
+        public static string About_PageInjectHtml {
+            get {
+                return ResourceManager.GetString("About_PageInjectHtml", resourceCulture);
+            }
+        }
         
         /// <summary>
         ///   查找类似 About 的本地化字符串。
