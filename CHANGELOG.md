@@ -2,6 +2,7 @@
 
 | 版本 | 日期 | 变更内容 | 主要摘要 |
 |------|------|---------|---------|
+| **v1.2.22.8** | 2026-12-27 | **修复：总览页 STRM 媒体信息状态行重复显示** —— `OverviewOptions.Initialize()` 误重复粘贴一份完全相同的 STRM 只读状态行块，界面出现两条 STRM 状态；删除第二个重复块，保留 5 行顺序（拼音搜索 → 片头尾跳过 → 社区数据增强 → STRM 媒体信息 → 关于）；版本号升至 1.2.22.8；构建 0 errors / 0 warnings。 | 总览页去除重复的 STRM 媒体信息状态行（恢复为 5 行） |
 | **v1.2.22.7** | 2026-12-27 | **修复：关于页版本检查长期停留在「检查中…」，结果不回刷** —— 根因：`AboutPageView` 构造时触发版本检查并把静态状态「检查中…」快照进 `VersionInfoList`，后台请求完成后未重建列表。修复：`AboutOptions` 注册隐藏的 `AboutRefreshStatus` 按钮并注入脚本，检测到「版本检查: 检查中」期间每 1.5 秒点击隐藏按钮，由 `RunCommand` 只重建版本信息列表（不重复请求 GitHub）；结果出现后清理 timer 与 observer；离开页面清理残留监听；三语 resx 与设计器同步；构建 0 errors / 0 warnings。 | 关于页版本检查状态自动刷新（结果出现后停止轮询、隐藏刷新按钮不重复请求） |
 | **v1.2.22.6** | 2026-12-27 | **版本检查改为 24 小时周期；打开关于页后台自动触发；HttpClient 统一走 Emby IHttpClient** —— ① 启动后 5 分钟首查，之后每 24 小时查一次；失败按 3 次 × 10 秒重试后等待下一周期；② 打开关于页后台触发检查，进程内 10 分钟冷却，手动「检查更新」不受冷却限制；并发防重入；关闭版本检查时不请求；Dispose 取消 CTS；③ 删除自建 static HttpClient，改用 `Plugin.SharedHttpClient`（Emby `IHttpClient`）+ `HttpRequestOptions` + `SendAsync`，10 秒超时；固定具名常量集中配置；④ 关于页手动按钮改走 `CheckForUpdatesAsync`。 | 版本检查 24h 定时 + 打开关于自动触发（10min 冷却）；HttpClient 统一走 Emby IHttpClient |
 | **v1.2.22.5** | 2026-12-27 | **修复：强制刷新 Emby 后台后首次进入 STRM 配置页仍显示单列** —— 根因：内联布局脚本首次激活时依赖页面可见、窗口聚焦的 `canRun()`，且只在页面载入、150ms、600ms 做一次性尝试；窗口未聚焦时 observer 与定时器未安装，再次点击插件触发 document click 才恢复。修复：布局与 5 秒刷新生命周期解耦，marker 存活即安装 observer，首次布局成功前以轻量定时重试，观察 class/style/hidden 变化；焦点检查只控制刷新按钮点击，失焦只暂停刷新不停布局观察；离开页面清理全部 timer/observer。 | 修复强制刷新后首进 STRM 配置页单列（布局与 5 秒刷新生命周期解耦、常驻观察器与首次布局重试） |
