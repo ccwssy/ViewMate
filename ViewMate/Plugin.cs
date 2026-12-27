@@ -4,6 +4,7 @@ using MediaBrowser.Common.Net;
 using MediaBrowser.Common.Plugins;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Plugins;
 using MediaBrowser.Controller.Session;
@@ -13,11 +14,13 @@ using MediaBrowser.Model.Plugins;
 using MediaBrowser.Model.Plugins.UI;
 using MediaBrowser.Model.Serialization;
 using MediaBrowser.Model.Tasks;
+using ViewMate.Options;
 using ViewMate.Common;
 using ViewMate.IntroSkip;
 using ViewMate.Options.Store;
 using ViewMate.Options.View;
 using ViewMate.Pinyin;
+using ViewMate.StrmProbe;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -45,6 +48,8 @@ namespace ViewMate
         public readonly IItemRepository ItemRepository;
         public readonly IUserDataManager UserDataManager;
         public readonly IUserManager UserManager;
+        public readonly IMediaProbeManager MediaProbeManager;
+        public readonly ITaskManager TaskManager;
 
         // ── IntroSkip（片头尾跳过） ──
         /// <summary>
@@ -96,6 +101,49 @@ namespace ViewMate
         // ── IntroMarkerSelfHeal（手动标记自愈） ──
         public static IntroMarkerSelfHealService IntroMarkerSelfHeal { get; private set; }
 
+        // ── StrmProbe（STRM 媒体信息探测与失效清理） ──
+        public static StrmProbeService StrmProbe { get; private set; }
+
+        /// <summary>
+        /// STRM 媒体信息服务的运行时开关/配置应用（照 SetPinyinSortNameEnabled 模式）。
+        /// 可安全重复调用：开启时创建或更新配置，关闭时真停调度/监听/在跑轮次并释放服务；
+        /// 已探测数据与状态文件不回落，重新开启后继续使用。
+        /// </summary>
+        public static void SetStrmProbeConfig(StrmProbeOptions options)
+        {
+            var logger = Instance?.Logger;
+            if (options == null || !options.EnableStrmProbe)
+            {
+                if (StrmProbe != null)
+                {
+                    logger?.Info("[StrmProbe] Disabling (runtime switch off)");
+                    try { StrmProbe.Dispose(); }
+                    catch (Exception ex) { logger?.Warn("[StrmProbe] Dispose failed: {0}", ex.Message); }
+                    StrmProbe = null;
+                }
+                return;
+            }
+
+            if (StrmProbe == null)
+            {
+                var plugin = Instance;
+                if (plugin == null) return;
+                logger?.Info("[StrmProbe] Starting StrmProbeService...");
+                StrmProbe = new StrmProbeService(
+                    plugin.LibraryManager,
+                    plugin.ItemRepository,
+                    plugin.MediaProbeManager,
+                    plugin.TaskManager,
+                    logger,
+                    options);
+                StrmProbe.Start();
+            }
+            else
+            {
+                StrmProbe.UpdateConfig(options);
+            }
+        }
+
         // ── 版本检查 ──
         public static string LatestVersion { get; private set; }
         public static bool HasUpdate { get; private set; }
@@ -117,7 +165,7 @@ namespace ViewMate
             IServerConfigurationManager configurationManager,
             ILibraryManager libraryManager, IXmlSerializer xmlSerializer, IItemRepository itemRepository,
             ISessionManager sessionManager, IUserDataManager userDataManager, IUserManager userManager,
-            IHttpClient httpClient)
+            IHttpClient httpClient, IMediaProbeManager mediaProbeManager, ITaskManager taskManager)
             : base(applicationPaths, xmlSerializer)
         {
             Instance = this;
@@ -134,6 +182,8 @@ namespace ViewMate
             UserDataManager = userDataManager;
             UserManager = userManager;
             SharedHttpClient = httpClient;
+            MediaProbeManager = mediaProbeManager;
+            TaskManager = taskManager;
 
             DefaultUICulture = new CultureInfo(configurationManager.Configuration.UICulture);
 
@@ -145,6 +195,9 @@ namespace ViewMate
         public void Run() => Initialize();
         public void Dispose()
         {
+            try { StrmProbe?.Dispose(); }
+            catch (Exception ex) { Logger?.Warn("[StrmProbe] Dispose failed: {0}", ex.Message); }
+            StrmProbe = null;
             IntroMarkerSelfHeal?.Dispose();
             PlaySessionMonitor?.Dispose();
             PinyinSearch?.Dispose();
@@ -154,6 +207,28 @@ namespace ViewMate
         private void Initialize()
         {
             var config = Configuration as PluginConfiguration ?? new PluginConfiguration();
+
+            // ── 启动 StrmProbe（若配置中已启用；默认关闭，老配置升级不自动开跑） ──
+            StrmProbeStateStore.SetLogger(Logger);
+            try
+            {
+                var strmOptions = MainOptionsStore?.GetOptions()?.StrmProbeOptions;
+                if (strmOptions != null && strmOptions.EnableStrmProbe)
+                {
+                    Logger.Info("[StrmProbe] Starting from configuration...");
+                    SetStrmProbeConfig(strmOptions);
+                }
+                else
+                {
+                    Logger.Info("[StrmProbe] Disabled by configuration");
+                    StrmProbe = null;
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn("[StrmProbe] Initialize failed: {0}", ex.Message);
+                StrmProbe = null;
+            }
 
             // ── 覆盖文件缺失时落一份示例模板 ──
             // 只在插件启动时检查一次，与拼音服务初始化同阶段，且刻意放在 PinyinSearch

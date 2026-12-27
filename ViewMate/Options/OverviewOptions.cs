@@ -53,6 +53,27 @@ namespace ViewMate.Options
                 IconMode = ItemListIconMode.SmallRegular,
             });
 
+            var strmProbeEnabled = false;
+            try
+            {
+                strmProbeEnabled = Plugin.StrmProbe != null
+                    || Plugin.Instance?.MainOptionsStore?.GetOptions()?.StrmProbeOptions?.EnableStrmProbe == true;
+            }
+            catch
+            {
+                strmProbeEnabled = false;
+            }
+
+            ModuleStatusList.Add(new GenericListItem
+            {
+                PrimaryText = strmProbeEnabled
+                    ? ViewMate.Properties.Resources.StrmProbe_OverviewEnabled
+                    : ViewMate.Properties.Resources.StrmProbe_OverviewDisabled,
+                SecondaryText = ViewMate.Properties.Resources.StrmProbe_OverviewSecondary,
+                Icon = IconNames.cloud_download,
+                IconMode = ItemListIconMode.SmallRegular,
+            });
+
             ModuleStatusList.Add(new GenericListItem
             {
                 PrimaryText = config.EnableVersionCheck ? "关于：版本检查已启用" : "关于：版本检查已禁用",

@@ -20,6 +20,9 @@ namespace ViewMate.Options
         [DisplayName("版本更新")]
         public VersionCheckSubOptions VersionCheckOptions { get; set; } = new VersionCheckSubOptions();
 
+        [DisplayName("STRM 媒体信息")]
+        public StrmProbeOptions StrmProbeOptions { get; set; } = new StrmProbeOptions();
+
         [DisplayName("关于")]
         public AboutOptions AboutOptions { get; set; } = new AboutOptions();
     }
