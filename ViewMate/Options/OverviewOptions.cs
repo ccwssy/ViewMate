@@ -80,16 +80,6 @@ namespace ViewMate.Options
 
             ModuleStatusList.Add(new GenericListItem
             {
-                PrimaryText = strmProbeEnabled
-                    ? ViewMate.Properties.Resources.StrmProbe_OverviewEnabled
-                    : ViewMate.Properties.Resources.StrmProbe_OverviewDisabled,
-                SecondaryText = ViewMate.Properties.Resources.StrmProbe_OverviewSecondary,
-                Icon = IconNames.cloud_download,
-                IconMode = ItemListIconMode.SmallRegular,
-            });
-
-            ModuleStatusList.Add(new GenericListItem
-            {
                 PrimaryText = versionCheckEnabled ? "关于：版本检查已启用" : "关于：版本检查已禁用",
                 SecondaryText = "配置入口：上方「关于」标签页",
                 Icon = IconNames.info,
