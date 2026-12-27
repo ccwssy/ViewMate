@@ -26,8 +26,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Net.Http;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 #nullable disable
 namespace ViewMate
@@ -54,7 +54,7 @@ namespace ViewMate
 
         // ── IntroSkip（片头尾跳过） ──
         /// <summary>
-        /// 社区查询走 Emby 自己的 IHttpClient（连接池 / DNS / 代理策略统一），
+        /// 社区查询与版本检查走 Emby 自己的 IHttpClient（连接池 / DNS / 代理策略统一），
         /// 插件不新建 HttpClient。
         /// </summary>
         internal static IHttpClient SharedHttpClient { get; private set; }
@@ -150,17 +150,21 @@ namespace ViewMate
         public static bool HasUpdate { get; private set; }
         public static bool VersionCheckFailed { get; private set; }
         public static string VersionCheckStatus { get; private set; } = "";
-        private static readonly HttpClient _httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-        private static bool _httpInitialized;
+
+        private const string VersionCheckLatestReleaseUrl = "https://api.github.com/repos/ccwssy/ViewMate/releases/latest";
+        private const int VersionCheckTimeoutMs = 10000;
+        private const int VersionCheckMaxRetries = 3;
+        private const int VersionCheckRetryDelayMs = 10000;
+        private static readonly TimeSpan VersionCheckInitialDelay = TimeSpan.FromMinutes(5);
+        private static readonly TimeSpan VersionCheckPeriod = TimeSpan.FromHours(24);
+        /// <summary>打开「关于」页自动触发版本检查的进程内冷却窗口；手动按钮不受此限。</summary>
+        internal static readonly TimeSpan AboutAutoTriggerCooldown = TimeSpan.FromMinutes(10);
+
         private static readonly object _versionLock = new object();
-        private static void InitHttpClient()
-        {
-            if (!_httpInitialized)
-            {
-                _httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("ViewMate/1.0");
-                _httpInitialized = true;
-            }
-        }
+        private static int _versionCheckInFlight;
+        private static int _scheduledVersionCheckCount;
+        private static long _lastVersionCheckAttemptUtcTicks;
+        private static CancellationTokenSource _versionCheckCts;
 
         /// <summary>
         /// 旧 PluginConfiguration（XML）→ Options 的一次性迁移。
@@ -285,6 +289,12 @@ namespace ViewMate
         public void Run() => Initialize();
         public void Dispose()
         {
+            // 版本检查：取消调度延迟与在途请求（不 Dispose CTS，避免在途代码引用已释放令牌）。
+            var versionCheckCts = _versionCheckCts;
+            _versionCheckCts = null;
+            try { versionCheckCts?.Cancel(); }
+            catch (Exception ex) { Logger?.Warn("[VersionCheck] Cancel failed: {0}", ex.Message); }
+
             // 社区缓存节流落盘：插件停止/卸载时把未落盘的内存缓存强制写盘（失败只 Warn）。
             CommunityDiskCache.Flush(Logger);
             try { StrmProbe?.Dispose(); }
@@ -431,75 +441,288 @@ namespace ViewMate
             IntroMarkerSelfHeal = new IntroMarkerSelfHealService(ChapterMarkerApi, LibraryManager, Logger);
             IntroMarkerSelfHeal.Start();
 
-            // ── 版本检查（延后 5 分钟，最多重试 3 次） ──
-            bool versionCheckEnabled = versionCheckOptions.EnableVersionCheck;
-            if (versionCheckEnabled)
+            // ── 版本检查（启动 5 分钟后首查，之后每 24 小时一次；失败 3 × 10s 重试后仍按周期继续） ──
+            if (versionCheckOptions.EnableVersionCheck)
             {
                 VersionCheckStatus = ""; // 未开始检查
-                Instance?.Logger?.Info("[VersionCheck] Will check in 5 minutes...");
-                Task.Run(async () =>
-                {
-                    await Task.Delay(TimeSpan.FromMinutes(5));
-                    await CheckForUpdatesAsync(maxRetries: 3, retryDelayMs: 10000);
-                });
+                Instance?.Logger?.Info(
+                    "[VersionCheck] Will check in {0} minutes... (trigger=startup, then every {1}h)",
+                    VersionCheckInitialDelay.TotalMinutes, VersionCheckPeriod.TotalHours);
             }
             else
             {
                 Instance?.Logger?.Info("[VersionCheck] Disabled by configuration");
                 VersionCheckStatus = "已禁用";
             }
+
+            _versionCheckCts = new CancellationTokenSource();
+            var versionCheckToken = _versionCheckCts.Token;
+            Task.Run(() => RunVersionCheckLoopAsync(
+                versionCheckToken, VersionCheckInitialDelay, VersionCheckPeriod, RunScheduledVersionCheckAsync));
         }
 
-        public static async Task CheckForUpdatesAsync(int maxRetries = 3, int retryDelayMs = 10000)
+        /// <summary>
+        /// 版本检查调度循环：先等 <paramref name="initialDelay"/> 再首查，之后每 <paramref name="period"/> 一次；
+        /// 每个周期读取当前 EnableVersionCheck（关闭即不发请求、状态「已禁用」）；令牌取消即正常退出。
+        /// 生产用 <see cref="VersionCheckInitialDelay"/> / <see cref="VersionCheckPeriod"/>，fixture 可注入短间隔。
+        /// </summary>
+        internal static async Task RunVersionCheckLoopAsync(
+            CancellationToken ct,
+            TimeSpan initialDelay,
+            TimeSpan period,
+            Func<CancellationToken, Task> check)
         {
-            lock (_versionLock)
+            try
             {
-                VersionCheckFailed = false;
-                VersionCheckStatus = "检查中…";
-            }
+                await Task.Delay(initialDelay, ct).ConfigureAwait(false);
 
-            for (int attempt = 1; attempt <= maxRetries; attempt++)
-            {
-                try
+                while (!ct.IsCancellationRequested)
                 {
-                    InitHttpClient();
-                    var response = await _httpClient.GetStringAsync(
-                        "https://api.github.com/repos/ccwssy/ViewMate/releases/latest");
-                    var json = System.Text.Json.JsonDocument.Parse(response);
-                    var tagName = json.RootElement.GetProperty("tag_name").GetString();
-
-                    lock (_versionLock)
+                    if (IsVersionCheckEnabled())
                     {
-                        LatestVersion = tagName?.TrimStart('v') ?? "unknown";
-                        HasUpdate = Version.TryParse(LatestVersion, out var latestVer)
-                            && CurrentVersion != null
-                            && latestVer > CurrentVersion;
-                        VersionCheckFailed = false;
-                        VersionCheckStatus = HasUpdate
-                            ? $"v{LatestVersion} ⬆ 有更新"
-                            : $"v{LatestVersion} ✅ 已是最新";
+                        try
+                        {
+                            await check(ct).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                        {
+                            break;
+                        }
+                        catch (Exception ex)
+                        {
+                            Instance?.Logger?.Warn("[VersionCheck] Scheduled check failed (won't stop the loop): {0}", ex.Message);
+                        }
+                    }
+                    else
+                    {
+                        if (Volatile.Read(ref _versionCheckInFlight) == 0)
+                        {
+                            lock (_versionLock)
+                            {
+                                VersionCheckFailed = false;
+                                VersionCheckStatus = "已禁用";
+                            }
+                        }
+
+                        Instance?.Logger?.Info("[VersionCheck] Scheduled check skipped: disabled by configuration");
                     }
 
-                    if (HasUpdate)
-                        Instance?.Logger?.Info($"[VersionCheck] New version available: {tagName} (current: v{CurrentVersion})");
-                    else
-                        Instance?.Logger?.Info($"[VersionCheck] Up-to-date: v{LatestVersion}");
-                    return;
+                    if (ct.IsCancellationRequested)
+                    {
+                        break;
+                    }
+
+                    Instance?.Logger?.Info("[VersionCheck] next check in {0} (periodic)", DescribeVersionCheckInterval(period));
+
+                    await Task.Delay(period, ct).ConfigureAwait(false);
                 }
-                catch (Exception ex)
-                {
-                    Instance?.Logger?.Info($"[VersionCheck] Attempt {attempt}/{maxRetries} failed: {ex.Message}");
-                    if (attempt < maxRetries)
-                        await Task.Delay(retryDelayMs);
-                }
+            }
+            catch (OperationCanceledException)
+            {
+                // 插件 Dispose / 停用：正常退出，不记异常。
+            }
+            catch (Exception ex)
+            {
+                Instance?.Logger?.Warn("[VersionCheck] Schedule loop stopped unexpectedly: {0}", ex.Message);
             }
 
-            lock (_versionLock)
+            Instance?.Logger?.Info("[VersionCheck] Schedule loop exited");
+        }
+
+        private static string DescribeVersionCheckInterval(TimeSpan interval)
+        {
+            if (interval >= TimeSpan.FromHours(1))
             {
-                VersionCheckFailed = true;
-                VersionCheckStatus = $"❌ 检查失败";
+                return string.Format(CultureInfo.InvariantCulture, "{0:0.##}h", interval.TotalHours);
             }
-            Instance?.Logger?.Info($"[VersionCheck] All {maxRetries} attempts failed — giving up");
+
+            return string.Format(CultureInfo.InvariantCulture, "{0:0.##}s", interval.TotalSeconds);
+        }
+
+        internal static bool IsVersionCheckEnabled()
+        {
+            var options = Instance?.MainOptionsStore?.GetOptions();
+            return options?.VersionCheckOptions?.EnableVersionCheck ?? false;
+        }
+
+        /// <summary>调度循环的生产检查委托：首次（startup）与之后的周期（periodic）标注触发来源。</summary>
+        internal static Task RunScheduledVersionCheckAsync(CancellationToken ct)
+        {
+            var trigger = Interlocked.Exchange(ref _scheduledVersionCheckCount, 1) == 0 ? "startup" : "periodic";
+            return CheckForUpdatesAsync(trigger, VersionCheckMaxRetries, VersionCheckRetryDelayMs, ct);
+        }
+
+        /// <summary>
+        /// 打开「关于」页时后台触发一次版本检查：已启用且在冷却窗口外才触发，不阻塞页面加载。
+        /// 手动「立即检查更新」按钮走 <see cref="CheckForUpdatesAsync(int, int)"/>，不受该冷却限制。
+        /// </summary>
+        internal static Task TriggerAboutVersionCheck()
+        {
+            if (!IsVersionCheckEnabled())
+            {
+                Instance?.Logger?.Debug("[VersionCheck] trigger=about skipped: disabled by configuration");
+                return Task.CompletedTask;
+            }
+
+            var now = DateTime.UtcNow.Ticks;
+            var last = Interlocked.Read(ref _lastVersionCheckAttemptUtcTicks);
+            if (last != 0 && now >= last && now - last < AboutAutoTriggerCooldown.Ticks)
+            {
+                Instance?.Logger?.Debug(
+                    "[VersionCheck] trigger=about skipped: cooldown ({0:0}s remaining)",
+                    TimeSpan.FromTicks(AboutAutoTriggerCooldown.Ticks - (now - last)).TotalSeconds);
+                return Task.CompletedTask;
+            }
+
+            return CheckForUpdatesAsync("about", VersionCheckMaxRetries, VersionCheckRetryDelayMs, VersionCheckCancellationToken);
+        }
+
+        private static CancellationToken VersionCheckCancellationToken
+            => _versionCheckCts?.Token ?? CancellationToken.None;
+
+        public static Task CheckForUpdatesAsync(int maxRetries = VersionCheckMaxRetries, int retryDelayMs = VersionCheckRetryDelayMs)
+            => CheckForUpdatesAsync("manual", maxRetries, retryDelayMs, VersionCheckCancellationToken);
+
+        internal static async Task CheckForUpdatesAsync(string trigger, int maxRetries, int retryDelayMs, CancellationToken ct)
+        {
+            // 并发防重入：同一时刻只允许一个检查在途，重复触发直接跳过（不叠请求、不改状态）。
+            if (Interlocked.CompareExchange(ref _versionCheckInFlight, 1, 0) != 0)
+            {
+                Instance?.Logger?.Debug("[VersionCheck] trigger={0} skipped: another check is already in flight", trigger);
+                return;
+            }
+
+            try
+            {
+                Interlocked.Exchange(ref _lastVersionCheckAttemptUtcTicks, DateTime.UtcNow.Ticks);
+                lock (_versionLock)
+                {
+                    VersionCheckFailed = false;
+                    VersionCheckStatus = "检查中…";
+                }
+
+                Instance?.Logger?.Info(
+                    "[VersionCheck] trigger={0} checking {1} (maxRetries={2}, retryDelayMs={3})",
+                    trigger, VersionCheckLatestReleaseUrl, maxRetries, retryDelayMs);
+
+                var httpClient = SharedHttpClient;
+                if (httpClient == null)
+                {
+                    Instance?.Logger?.Warn("[VersionCheck] Emby IHttpClient 不可用（未注入），本轮版本检查按失败处理");
+                }
+
+                for (int attempt = 1; attempt <= maxRetries; attempt++)
+                {
+                    try
+                    {
+                        if (httpClient == null)
+                        {
+                            throw new InvalidOperationException("Emby IHttpClient 不可用");
+                        }
+
+                        var json = await FetchLatestReleaseJsonAsync(httpClient, ct).ConfigureAwait(false);
+                        ApplyLatestRelease(json, trigger);
+                        return;
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        Instance?.Logger?.Info("[VersionCheck] trigger={0} canceled (plugin disposed)", trigger);
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        Instance?.Logger?.Info($"[VersionCheck] Attempt {attempt}/{maxRetries} failed: {ex.Message}");
+                        if (attempt < maxRetries)
+                        {
+                            try
+                            {
+                                await Task.Delay(retryDelayMs, ct).ConfigureAwait(false);
+                            }
+                            catch (OperationCanceledException)
+                            {
+                                Instance?.Logger?.Info("[VersionCheck] trigger={0} canceled during retry delay (plugin disposed)", trigger);
+                                return;
+                            }
+                        }
+                    }
+                }
+
+                lock (_versionLock)
+                {
+                    VersionCheckFailed = true;
+                    VersionCheckStatus = "❌ 检查失败";
+                }
+                Instance?.Logger?.Info($"[VersionCheck] All {maxRetries} attempts failed — giving up (trigger={trigger})");
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _versionCheckInFlight, 0);
+            }
+        }
+
+        private static async Task<string> FetchLatestReleaseJsonAsync(IHttpClient httpClient, CancellationToken ct)
+        {
+            var options = new HttpRequestOptions
+            {
+                Url = VersionCheckLatestReleaseUrl,
+                CancellationToken = ct,
+                AcceptHeader = "application/json",
+                UserAgent = "ViewMate",
+                EnableDefaultUserAgent = false,
+                TimeoutMs = VersionCheckTimeoutMs,
+                CacheMode = CacheMode.None,
+                ThrowOnErrorResponse = false,
+            };
+
+            using (var response = await httpClient.SendAsync(options, "GET").ConfigureAwait(false))
+            {
+                var status = (int)response.StatusCode;
+                string body = null;
+                if (response.Content != null)
+                {
+                    using (var reader = new StreamReader(response.Content))
+                    {
+                        body = await reader.ReadToEndAsync().ConfigureAwait(false);
+                    }
+                }
+
+                if (status < 200 || status >= 300)
+                {
+                    throw new InvalidOperationException($"GitHub releases/latest 返回 HTTP {status}");
+                }
+
+                if (string.IsNullOrEmpty(body))
+                {
+                    throw new InvalidOperationException("GitHub releases/latest 返回空响应体");
+                }
+
+                return body;
+            }
+        }
+
+        private static void ApplyLatestRelease(string json, string trigger)
+        {
+            using (var document = System.Text.Json.JsonDocument.Parse(json))
+            {
+                var tagName = document.RootElement.GetProperty("tag_name").GetString();
+
+                lock (_versionLock)
+                {
+                    LatestVersion = tagName?.TrimStart('v') ?? "unknown";
+                    HasUpdate = Version.TryParse(LatestVersion, out var latestVer)
+                        && CurrentVersion != null
+                        && latestVer > CurrentVersion;
+                    VersionCheckFailed = false;
+                    VersionCheckStatus = HasUpdate
+                        ? $"v{LatestVersion} ⬆ 有更新"
+                        : $"v{LatestVersion} ✅ 已是最新";
+                }
+
+                if (HasUpdate)
+                    Instance?.Logger?.Info($"[VersionCheck] New version available: {tagName} (current: v{CurrentVersion}) (trigger={trigger})");
+                else
+                    Instance?.Logger?.Info($"[VersionCheck] Up-to-date: v{LatestVersion} (trigger={trigger})");
+            }
         }
 
         public ImageFormat ThumbImageFormat => ImageFormat.Png;

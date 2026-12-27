@@ -23,6 +23,11 @@ namespace ViewMate.Options.View
 
             var options = store.GetOptions();
             var about = new AboutOptions();
+
+            // 打开「关于」页即在后台触发一次版本检查（已启用 + 冷却外 + 无在途）；
+            // 触发同步部分先把状态置为「检查中…」，随后的 about.Initialize() 因此读到最新状态。
+            _ = Plugin.TriggerAboutVersionCheck();
+
             about.Initialize();
 
             ContentData = new AboutTabOptions
@@ -52,7 +57,7 @@ namespace ViewMate.Options.View
                 Plugin.Instance.Logger.Info("[VersionCheck] Manual check triggered");
                 Task.Run(async () =>
                 {
-                    await Plugin.CheckForUpdatesAsync(maxRetries: 3, retryDelayMs: 10000);
+                    await Plugin.CheckForUpdatesAsync();
                     Plugin.Instance.Logger.Info("[VersionCheck] Manual check complete");
                 });
             }
