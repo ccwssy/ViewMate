@@ -1259,8 +1259,11 @@
   <data name="StrmProbe_StatusNoCleanup" xml:space="preserve">
     <value>上次清理：無</value>
   </data>
-  <data name="StrmProbe_StatusLogSummary" xml:space="preserve">
-    <value>日誌級別：單條成功 Debug ｜ 每輪彙總 Info ｜ 失敗 Warn</value>
+  <data name="StrmProbe_StatusLogSummaryDebugOn" xml:space="preserve">
+    <value>日誌級別：單條成功 Debug ｜ 每輪彙總 Info ｜ 失敗 Warn（Emby 偵錯日誌：已開啟，Debug 行會落盤）</value>
+  </data>
+  <data name="StrmProbe_StatusLogSummaryDebugOff" xml:space="preserve">
+    <value>日誌級別：單條成功 Debug ｜ 每輪彙總 Info ｜ 失敗 Warn（Emby 偵錯日誌：已關閉，成功單條 Debug 不落盤）</value>
   </data>
   <data name="StrmProbe_ConnectivityNone" xml:space="preserve">
     <value>服務連通性：尚未檢查</value>

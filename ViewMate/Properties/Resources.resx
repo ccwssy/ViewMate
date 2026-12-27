@@ -1277,8 +1277,11 @@ Mount Paths:
   <data name="StrmProbe_StatusNoCleanup" xml:space="preserve">
     <value>上次清理：无</value>
   </data>
-  <data name="StrmProbe_StatusLogSummary" xml:space="preserve">
-    <value>日志级别：单条成功 Debug ｜ 每轮汇总 Info ｜ 失败 Warn</value>
+  <data name="StrmProbe_StatusLogSummaryDebugOn" xml:space="preserve">
+    <value>日志级别：单条成功 Debug ｜ 每轮汇总 Info ｜ 失败 Warn（Emby 调试日志：已开启，Debug 行会落盘）</value>
+  </data>
+  <data name="StrmProbe_StatusLogSummaryDebugOff" xml:space="preserve">
+    <value>日志级别：单条成功 Debug ｜ 每轮汇总 Info ｜ 失败 Warn（Emby 调试日志：已关闭，成功单条 Debug 不落盘）</value>
   </data>
   <data name="StrmProbe_ConnectivityNone" xml:space="preserve">
     <value>服务连通性：尚未检查</value>
