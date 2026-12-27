@@ -10,6 +10,9 @@ namespace ViewMate.Options
 {
     public class AboutOptions : EditableOptionsBase
     {
+        /// <summary>「关于」页隐藏的状态刷新按钮命令 id（由注入脚本点击，只重建列表不触发检查）。</summary>
+        internal const string AboutRefreshStatusCommandId = "AboutRefreshStatus";
+
         [DisplayNameL("AboutOptions_EditorTitle_About", typeof(Resources))]
         public override string EditorTitle => Resources.AboutOptions_EditorTitle_About;
 
@@ -75,6 +78,10 @@ namespace ViewMate.Options
                     PrimaryText = $"版本检查: {displayText}",
                     Icon = icon,
                     IconMode = ItemListIconMode.SmallRegular,
+                    Button1 = new ButtonItem(Resources.About_RefreshStatus)
+                    {
+                        CommandId = AboutRefreshStatusCommandId,
+                    },
                 });
 
             VersionInfoList.Add(
