@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <root>
   <!-- 
     Microsoft ResX Schema 
@@ -1015,7 +1015,10 @@
     <value>社群資料未啟用</value>
   </data>
   <data name="Community_StatusSummary" xml:space="preserve">
-    <value>取得：{0} ｜ 分享：{1} ｜ Key：{2}</value>
+    <value>取得：{0} ｜ 分享：{1} ｜ 刮削來源：{2} ｜ Key：{3}</value>
+  </data>
+  <data name="Community_Source_None" xml:space="preserve">
+    <value>未勾選</value>
   </data>
   <data name="Community_State_On" xml:space="preserve">
     <value>開</value>
