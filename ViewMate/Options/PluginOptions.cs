@@ -47,5 +47,18 @@ namespace ViewMate.Options
         public string TheIntroDbApiKey { get; set; } = string.Empty;
 
         public string IntroDbApiKey { get; set; } = string.Empty;
+
+        /// <summary>刮削源勾选（缺字段的旧 JSON 走属性初始值；默认只走 tvdb/tmdb/imdb）。</summary>
+        public bool EnableTvdbSource { get; set; } = true;
+
+        public bool EnableTmdbSource { get; set; } = true;
+
+        public bool EnableImdbSource { get; set; } = true;
+
+        public bool EnableAniListSource { get; set; } = false;
+
+        public bool EnableAniDbSource { get; set; } = false;
+
+        public bool EnableMyAnimeListSource { get; set; } = false;
     }
 }

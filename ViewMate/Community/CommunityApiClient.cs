@@ -56,6 +56,19 @@ namespace ViewMate.Community
         // 1 ms = 10000 ticks。
         private const long TicksPerMs = 10000L;
 
+        // ── TheIntroDB v4 协议参数名 ──
+        private const string ParamTvdbId = "tvdb_id";
+        private const string ParamTmdbId = "tmdb_id";
+        private const string ParamImdbId = "imdb_id";
+        private const string ParamSeason = "season";
+        private const string ParamEpisode = "episode";
+        private const string ParamMapping = "mapping";
+        private const string ParamTvdbEpisodeId = "tvdb_episode_id";
+        private const string ParamDurationMs = "duration_ms";
+        private const string ParamAniListId = "anilist_id";
+        private const string ParamAniDbId = "anidb_id";
+        private const string ParamMalId = "mal_id";
+
         // ── TheIntroDB 回应模型 ──
         private class TheIntroDbSegment
         {
@@ -66,9 +79,23 @@ namespace ViewMate.Community
 
         private class TheIntroDbMedia
         {
+            public int? tvdb_id { get; set; }
+
+            public int? season { get; set; }
+
             public List<TheIntroDbSegment> intro { get; set; }
 
             public List<TheIntroDbSegment> credits { get; set; }
+        }
+
+        /// <summary>一次 TheIntroDB 查询候选（来源源名 + 是否动漫候选 + query 串）。</summary>
+        internal sealed class TheIntroDbCandidate
+        {
+            internal string Source { get; set; }
+
+            internal bool IsAnime { get; set; }
+
+            internal string Query { get; set; }
         }
 
         // ── IntroDB 回应模型（单对象、非数组）──
@@ -104,6 +131,8 @@ namespace ViewMate.Community
         private sealed class HttpFetchResult
         {
             internal RequestStatus Status { get; set; }
+
+            internal int StatusCode { get; set; }
 
             internal string Body { get; set; }
         }
@@ -274,8 +303,9 @@ namespace ViewMate.Community
         }
 
         /// <summary>
-        /// TheIntroDB：GET {base}/media，id 优先序 tvdb &gt; tmdb &gt; imdb（v4 以 TVDB 为身份）。
-        /// query 段全部由 <see cref="BuildTheIntroDbQuery"/> 构造（纯函数），此处只负责发请求与解析。
+        /// TheIntroDB：GET {base}/media，候选按固定顺序逐个尝试（TVDB → TMDB → IMDb → AniList → AniDB → MyAnimeList）。
+        /// 候选与响应校验均由纯函数构造/判定，此处只负责发请求与解析。
+        /// 确定性未命中换下一候选；非确定性失败立即停止且不写缓存；全部未命中才以最后一个原因返回未命中。
         /// </summary>
         private static async Task<QueryOutcome> QueryTheIntroDbAsync(
             CommunityIdentity identity,
@@ -283,107 +313,178 @@ namespace ViewMate.Community
             ILogger logger,
             CancellationToken cancellationToken)
         {
-            var query = BuildTheIntroDbQuery(identity);
-            if (query == null)
+            var candidates = BuildTheIntroDbCandidates(identity, CommunityOptions.EnabledScrapeSources());
+            if (candidates.Count == 0)
             {
-                return new QueryOutcome(NotFound(identity, DescribeQueryMiss(identity)), false);
+                logger?.Debug("[Community] TheIntroDB 未命中（no enabled source with id）：{0}", identity?.Title);
+                return new QueryOutcome(NotFound(identity, "no enabled source with id"), false);
             }
 
-            var url = TheIntroDbBase + "/media" + query;
             var headers = string.IsNullOrWhiteSpace(apiKey)
                 ? null
                 : new Dictionary<string, string> { ["Authorization"] = "Bearer " + apiKey.Trim() };
 
-            var fetched = await GetStringAsync(url, headers, CommunitySources.TheIntroDb, identity, logger, cancellationToken)
-                .ConfigureAwait(false);
-            if (fetched.Status != RequestStatus.Success)
+            var lastReason = "no usable segment";
+            foreach (var candidate in candidates)
             {
-                return Failed(identity, fetched.Status);
-            }
+                var url = TheIntroDbBase + "/media" + candidate.Query;
+                var fetched = await GetStringAsync(url, headers, CommunitySources.TheIntroDb, identity, logger, cancellationToken)
+                    .ConfigureAwait(false);
 
-            TheIntroDbMedia media;
-            try
-            {
-                // v4 /media 除片头片尾数据外还有 versions[] / episodes[] 两种形态
-                // （官方 parseMediaResponse 先判 versions 再判 episodes），这里只识别、不消费。
-                using (var document = JsonDocument.Parse(fetched.Body))
+                var httpMissReason = DescribeDeterministicHttpMiss(candidate.IsAnime, fetched.StatusCode);
+                if (httpMissReason != null)
                 {
-                    var root = document.RootElement;
-                    if (HasArrayPayload(root, "versions") || HasArrayPayload(root, "episodes"))
-                    {
-                        logger?.Debug(
-                            "[Community] TheIntroDB 回应为 versions/episodes 形态（非片头片尾数据）：{0}",
-                            identity.Title);
-                        return new QueryOutcome(NotFound(identity, "unexpected /media shape"), true);
-                    }
+                    // 404 与动漫候选的 400 是确定性未命中（集号越界等），换下一候选；
+                    // 常规候选的 400 不在其中，落到下面按失败处理（不写缓存）。
+                    lastReason = httpMissReason;
+                    logger?.Debug("[Community] TheIntroDB {0} 候选未命中（{1}）：{2}", candidate.Source, httpMissReason, identity.Title);
+                    continue;
                 }
 
-                media = JsonSerializer.Deserialize<TheIntroDbMedia>(fetched.Body, JsonOptions);
-            }
-            catch (JsonException ex)
-            {
-                logger?.Debug("[Community] TheIntroDB 回应无法解析：{0}（{1}）", ex.Message, identity.Title);
-                return new QueryOutcome(NotFound(identity, "bad json"), false);
+                if (fetched.Status != RequestStatus.Success)
+                {
+                    return Failed(identity, fetched.Status);
+                }
+
+                TheIntroDbMedia media;
+                try
+                {
+                    // v4 /media 除片头片尾数据外还有 versions[] / episodes[] 两种形态
+                    // （官方 parseMediaResponse 先判 versions 再判 episodes），这里只识别、不消费。
+                    using (var document = JsonDocument.Parse(fetched.Body))
+                    {
+                        var root = document.RootElement;
+                        if (HasArrayPayload(root, "versions") || HasArrayPayload(root, "episodes"))
+                        {
+                            lastReason = "unexpected /media shape";
+                            logger?.Debug(
+                                "[Community] TheIntroDB {0} 候选为 versions/episodes 形态（非片头片尾数据）：{1}",
+                                candidate.Source,
+                                identity.Title);
+                            continue;
+                        }
+                    }
+
+                    media = JsonSerializer.Deserialize<TheIntroDbMedia>(fetched.Body, JsonOptions);
+                }
+                catch (JsonException ex)
+                {
+                    logger?.Debug("[Community] TheIntroDB 回应无法解析：{0}（{1}）", ex.Message, identity.Title);
+                    return new QueryOutcome(NotFound(identity, "bad json"), false);
+                }
+
+                if (candidate.IsAnime && !IsAnimeResponseAccepted(media?.season, media?.tvdb_id, identity))
+                {
+                    lastReason = "anime response rejected";
+                    logger?.Debug(
+                        "[Community] TheIntroDB 动漫候选响应校验不符（响应 season={0}，Emby season={1}；响应 tvdb_id={2}，Emby tvdb_id={3}）：{4}",
+                        media?.season?.ToString(CultureInfo.InvariantCulture) ?? "null",
+                        identity.Season?.ToString(CultureInfo.InvariantCulture) ?? "null",
+                        media?.tvdb_id?.ToString(CultureInfo.InvariantCulture) ?? "null",
+                        identity.TvdbId?.ToString(CultureInfo.InvariantCulture) ?? "null",
+                        identity.Title);
+                    continue;
+                }
+
+                var result = BaseResult(identity);
+                var introSegment = SelectIntro(media?.intro);
+                if (introSegment != null)
+                {
+                    result.IntroStartTicks = introSegment.Item1;
+                    result.IntroEndTicks = introSegment.Item2;
+                }
+
+                var creditsStart = SelectCreditsStart(media?.credits, identity.RuntimeTicks);
+                if (creditsStart.HasValue)
+                {
+                    result.CreditsStartTicks = creditsStart.Value;
+                }
+
+                result.Found = result.IntroStartTicks.HasValue || result.CreditsStartTicks.HasValue;
+                if (!result.Found)
+                {
+                    lastReason = "no usable segment";
+                    logger?.Debug("[Community] TheIntroDB {0} 候选无可用片段：{1}", candidate.Source, identity.Title);
+                    continue;
+                }
+
+                result.Reason = null;
+                return new QueryOutcome(result, true);
             }
 
-            var result = BaseResult(identity);
-            var introSegment = SelectIntro(media?.intro);
-            if (introSegment != null)
-            {
-                result.IntroStartTicks = introSegment.Item1;
-                result.IntroEndTicks = introSegment.Item2;
-            }
-
-            var creditsStart = SelectCreditsStart(media?.credits, identity.RuntimeTicks);
-            if (creditsStart.HasValue)
-            {
-                result.CreditsStartTicks = creditsStart.Value;
-            }
-
-            result.Found = result.IntroStartTicks.HasValue || result.CreditsStartTicks.HasValue;
-            result.Reason = result.Found ? null : "no usable segment";
-            if (!result.Found)
-            {
-                logger?.Debug("[Community] TheIntroDB 无可用片段：{0}", identity.Title);
-            }
-
-            return new QueryOutcome(result, true);
+            logger?.Debug("[Community] TheIntroDB 全部候选未命中（{0}）：{1}", lastReason, identity.Title);
+            return new QueryOutcome(NotFound(identity, lastReason), true);
         }
 
-        // ── v4 查询串构造（纯函数，便于离线断言）──
+        // ── v4 查询候选构造（纯函数，便于离线断言）──
 
         /// <summary>
-        /// 构造 v4 <c>GET /media</c> 的 query string（含前导 '?'）；无法构造时返回 null。
-        /// 段顺序固定：身份 → season → episode → mapping → tvdb_episode_id → duration_ms。
-        /// 身份三选一按序：tvdb_id → tmdb_id → imdb_id（v4 以 TVDB 为身份）。
-        /// 电影只出身份段：duration_ms 在 v4 仅单集 TV 有效，movie 带 season/episode/mapping 也会 400。
-        /// 剧集非 default 集序必须用 tvdb 寻址（tmdb_id 请求一律按 TMDB 编号解释，配别的集序无意义）。
+        /// 生成 TheIntroDB v4 <c>GET /media</c> 查询候选，顺序固定：
+        /// TVDB → TMDB → IMDb → AniList → AniDB → MyAnimeList；只对「已勾选且该身份有值」的源生成候选。
+        /// 常规候选与旧单源 query 逐段一致（身份 → season → episode → 仅 TVDB 的 mapping/tvdb_episode_id → duration_ms；
+        /// 电影只有身份段；非默认集序仍要求 TVDB 身份）。
+        /// 动漫候选只发 id + episode（电影只发 id），绝不发 season / mapping / tvdb_episode_id；TV 缺 Episode 不生成。
         /// </summary>
-        internal static string BuildTheIntroDbQuery(CommunityIdentity identity)
+        internal static List<TheIntroDbCandidate> BuildTheIntroDbCandidates(
+            CommunityIdentity identity,
+            IEnumerable<string> enabledSources)
         {
+            var candidates = new List<TheIntroDbCandidate>();
             if (identity == null)
             {
-                return null;
+                return candidates;
             }
 
-            var parts = new List<string>();
-            if (identity.TvdbId.HasValue)
+            foreach (var source in CommunityScrapeSources.Normalize(enabledSources))
             {
-                parts.Add("tvdb_id=" + identity.TvdbId.Value.ToString(CultureInfo.InvariantCulture));
+                var isAnime = IsAnimeSource(source);
+                var query = isAnime
+                    ? BuildAnimeQuery(identity, source)
+                    : BuildClassicQuery(identity, source);
+                if (query == null)
+                {
+                    continue;
+                }
+
+                candidates.Add(new TheIntroDbCandidate
+                {
+                    Source = source,
+                    IsAnime = isAnime,
+                    Query = query,
+                });
             }
-            else if (identity.TmdbId.HasValue)
+
+            return candidates;
+        }
+
+        private static bool IsAnimeSource(string source)
+        {
+            return source == CommunityScrapeSources.AniList
+                   || source == CommunityScrapeSources.AniDb
+                   || source == CommunityScrapeSources.MyAnimeList;
+        }
+
+        private static string BuildClassicQuery(CommunityIdentity identity, string source)
+        {
+            string idPart;
+            if (source == CommunityScrapeSources.Tvdb && identity.TvdbId.HasValue)
             {
-                parts.Add("tmdb_id=" + identity.TmdbId.Value.ToString(CultureInfo.InvariantCulture));
+                idPart = ParamTvdbId + "=" + identity.TvdbId.Value.ToString(CultureInfo.InvariantCulture);
             }
-            else if (!string.IsNullOrWhiteSpace(identity.ImdbId))
+            else if (source == CommunityScrapeSources.Tmdb && identity.TmdbId.HasValue)
             {
-                parts.Add("imdb_id=" + Uri.EscapeDataString(identity.ImdbId));
+                idPart = ParamTmdbId + "=" + identity.TmdbId.Value.ToString(CultureInfo.InvariantCulture);
+            }
+            else if (source == CommunityScrapeSources.Imdb && !string.IsNullOrWhiteSpace(identity.ImdbId))
+            {
+                idPart = ParamImdbId + "=" + Uri.EscapeDataString(identity.ImdbId);
             }
             else
             {
                 return null;
             }
 
+            var parts = new List<string> { idPart };
             if (identity.IsMovie)
             {
                 return "?" + string.Join("&", parts);
@@ -394,58 +495,128 @@ namespace ViewMate.Community
                 return null;
             }
 
-            var hasTvdb = identity.TvdbId.HasValue;
             var hasDisplayOrder = !string.IsNullOrEmpty(identity.DisplayOrder);
-            if (hasDisplayOrder && !hasTvdb)
+            if (hasDisplayOrder && source != CommunityScrapeSources.Tvdb)
             {
                 return null;
             }
 
-            parts.Add("season=" + identity.Season.Value.ToString(CultureInfo.InvariantCulture));
-            parts.Add("episode=" + identity.Episode.Value.ToString(CultureInfo.InvariantCulture));
+            parts.Add(ParamSeason + "=" + identity.Season.Value.ToString(CultureInfo.InvariantCulture));
+            parts.Add(ParamEpisode + "=" + identity.Episode.Value.ToString(CultureInfo.InvariantCulture));
 
-            if (hasTvdb && hasDisplayOrder)
+            var isTvdb = source == CommunityScrapeSources.Tvdb;
+            if (isTvdb && hasDisplayOrder)
             {
-                parts.Add("mapping=" + Uri.EscapeDataString(identity.DisplayOrder));
+                parts.Add(ParamMapping + "=" + Uri.EscapeDataString(identity.DisplayOrder));
             }
 
-            if (hasTvdb && identity.TvdbEpisodeId.HasValue && identity.TvdbEpisodeId.Value > 0)
+            if (isTvdb && identity.TvdbEpisodeId.HasValue && identity.TvdbEpisodeId.Value > 0)
             {
-                parts.Add("tvdb_episode_id=" + identity.TvdbEpisodeId.Value.ToString(CultureInfo.InvariantCulture));
+                parts.Add(ParamTvdbEpisodeId + "=" + identity.TvdbEpisodeId.Value.ToString(CultureInfo.InvariantCulture));
             }
 
             if (identity.RuntimeTicks > 0)
             {
-                parts.Add("duration_ms=" + (identity.RuntimeTicks / TicksPerMs).ToString(CultureInfo.InvariantCulture));
+                parts.Add(ParamDurationMs + "=" + (identity.RuntimeTicks / TicksPerMs).ToString(CultureInfo.InvariantCulture));
             }
 
             return "?" + string.Join("&", parts);
         }
 
-        /// <summary><see cref="BuildTheIntroDbQuery"/> 返回 null 时的未命中原因（日志用）。</summary>
-        private static string DescribeQueryMiss(CommunityIdentity identity)
+        private static string BuildAnimeQuery(CommunityIdentity identity, string source)
+        {
+            int? id;
+            string parameter;
+            if (source == CommunityScrapeSources.AniList)
+            {
+                id = identity.AniListId;
+                parameter = ParamAniListId;
+            }
+            else if (source == CommunityScrapeSources.AniDb)
+            {
+                id = identity.AniDbId;
+                parameter = ParamAniDbId;
+            }
+            else if (source == CommunityScrapeSources.MyAnimeList)
+            {
+                id = identity.MyAnimeListId;
+                parameter = ParamMalId;
+            }
+            else
+            {
+                return null;
+            }
+
+            if (!id.HasValue)
+            {
+                return null;
+            }
+
+            var parts = new List<string>
+            {
+                parameter + "=" + id.Value.ToString(CultureInfo.InvariantCulture),
+            };
+
+            if (identity.IsMovie)
+            {
+                return "?" + string.Join("&", parts);
+            }
+
+            if (!identity.Episode.HasValue)
+            {
+                return null;
+            }
+
+            parts.Add(ParamEpisode + "=" + identity.Episode.Value.ToString(CultureInfo.InvariantCulture));
+            if (identity.RuntimeTicks > 0)
+            {
+                parts.Add(ParamDurationMs + "=" + (identity.RuntimeTicks / TicksPerMs).ToString(CultureInfo.InvariantCulture));
+            }
+
+            return "?" + string.Join("&", parts);
+        }
+
+        /// <summary>
+        /// HTTP 状态码 → 候选确定性未命中原因（纯函数；null = 不是确定性未命中，由调用方按成功/失败处理）。
+        /// 404 对全部候选都是确定性未命中；400 只对动漫候选是确定性未命中，常规候选的 400 仍是失败。
+        /// </summary>
+        internal static string DescribeDeterministicHttpMiss(bool isAnime, int statusCode)
+        {
+            if (statusCode == 404)
+            {
+                return "404 not found";
+            }
+
+            if (statusCode == 400 && isAnime)
+            {
+                return "anime candidate status 400";
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// 动漫候选响应校验（最后一道闸）：响应含 season 时必须等于 Emby 季号（剧集），
+        /// 身份上有 TvdbId 时响应 tvdb_id 必须相等；不满足则该候选作废，试下一候选。
+        /// </summary>
+        internal static bool IsAnimeResponseAccepted(int? responseSeason, int? responseTvdbId, CommunityIdentity identity)
         {
             if (identity == null)
             {
-                return "no identity";
+                return false;
             }
 
-            if (!identity.TvdbId.HasValue && !identity.TmdbId.HasValue && string.IsNullOrWhiteSpace(identity.ImdbId))
+            if (!identity.IsMovie && responseSeason.HasValue && responseSeason.Value != identity.Season)
             {
-                return "no tvdb/tmdb/imdb id";
+                return false;
             }
 
-            if (!identity.IsMovie && (!identity.Season.HasValue || !identity.Episode.HasValue))
+            if (identity.TvdbId.HasValue && responseTvdbId != identity.TvdbId)
             {
-                return "tv requires season+episode";
+                return false;
             }
 
-            if (!identity.IsMovie && !string.IsNullOrEmpty(identity.DisplayOrder) && !identity.TvdbId.HasValue)
-            {
-                return "non-default episode order requires tvdb id";
-            }
-
-            return "cannot build query";
+            return true;
         }
 
         /// <summary>IntroDB：GET {base}/segments，imdb_id 硬门（国产剧无 IMDB 直接跳过）。</summary>
@@ -645,7 +816,7 @@ namespace ViewMate.Community
                     if (status == 404)
                     {
                         logger?.Debug("[Community] {0} 404 未命中：{1}（{2}ms）", source, identity?.Title, elapsed);
-                        return new HttpFetchResult { Status = RequestStatus.NotFound };
+                        return new HttpFetchResult { Status = RequestStatus.NotFound, StatusCode = status };
                     }
 
                     if (status == 429)
@@ -664,17 +835,17 @@ namespace ViewMate.Community
                                 count);
                         }
 
-                        return new HttpFetchResult { Status = RequestStatus.RateLimited };
+                        return new HttpFetchResult { Status = RequestStatus.RateLimited, StatusCode = status };
                     }
 
                     if (status < 200 || status >= 300)
                     {
                         logger?.Debug("[Community] {0} 查询失败 status={1}：{2}", source, status, identity?.Title);
-                        return new HttpFetchResult { Status = RequestStatus.UpstreamError };
+                        return new HttpFetchResult { Status = RequestStatus.UpstreamError, StatusCode = status };
                     }
 
                     logger?.Debug("[Community] {0} 查询成功：{1}（{2}ms）", source, identity?.Title, elapsed);
-                    return new HttpFetchResult { Status = RequestStatus.Success, Body = body };
+                    return new HttpFetchResult { Status = RequestStatus.Success, StatusCode = status, Body = body };
                 }
             }
             catch (OperationCanceledException)

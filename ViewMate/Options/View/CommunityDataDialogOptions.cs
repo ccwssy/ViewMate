@@ -14,7 +14,29 @@ namespace ViewMate.Options.View
     {
         public override string EditorTitle => Resources.Community_Dialog_Title;
 
-        public override string EditorDescription => Resources.Community_Dialog_Intro;
+        public override string EditorDescription =>
+            Resources.Community_Dialog_Intro
+            + "\n刮削源按 TVDB → TMDB → IMDb → AniList → AniDB → MyAnimeList 顺序逐个尝试，未勾选不参与；全部未勾 = 不查询。"
+            + "\nTVDB 为剧集主编号（支持分季、集序与单集编号），TMDB / IMDb 为通用兜底；动漫三项需 Emby 条目带对应编号，只按条目内集号查询，不带季号或集序。";
+
+        /// <summary>刮削源勾选（顺序 = TheIntroDB 查询优先序）。</summary>
+        [DisplayName("TVDB")]
+        public bool EnableTvdbSource { get; set; } = true;
+
+        [DisplayName("TMDB")]
+        public bool EnableTmdbSource { get; set; } = true;
+
+        [DisplayName("IMDb")]
+        public bool EnableImdbSource { get; set; } = true;
+
+        [DisplayName("AniList")]
+        public bool EnableAniListSource { get; set; } = false;
+
+        [DisplayName("AniDB")]
+        public bool EnableAniDbSource { get; set; } = false;
+
+        [DisplayName("MyAnimeList")]
+        public bool EnableMyAnimeListSource { get; set; } = false;
 
         /// <summary>共享子开关：把本地检测结果提交回社区（计划任务，12h 一趟，本版 dry-run）。</summary>
         [DisplayName("共享本机检测结果")]

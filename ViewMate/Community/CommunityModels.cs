@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace ViewMate.Community
 {
@@ -7,6 +8,69 @@ namespace ViewMate.Community
     {
         internal const string TheIntroDb = "theintrodb";
         internal const string IntroDb = "introdb";
+    }
+
+    /// <summary>刮削源标识（配置页勾选、查询候选优先序、缓存键启用集合共用同一套名字）。</summary>
+    internal static class CommunityScrapeSources
+    {
+        internal const string Tvdb = "TVDB";
+        internal const string Tmdb = "TMDB";
+        internal const string Imdb = "IMDb";
+        internal const string AniList = "AniList";
+        internal const string AniDb = "AniDB";
+        internal const string MyAnimeList = "MyAnimeList";
+
+        /// <summary>固定优先序（= 配置页勾选顺序 = TheIntroDB 查询候选顺序）。</summary>
+        internal static readonly string[] All = { Tvdb, Tmdb, Imdb, AniList, AniDb, MyAnimeList };
+
+        /// <summary>启用集合：按固定优先序去重过滤，未知名字忽略。</summary>
+        internal static List<string> Normalize(IEnumerable<string> sources)
+        {
+            var result = new List<string>();
+            if (sources == null)
+            {
+                return result;
+            }
+
+            var set = new HashSet<string>(sources, StringComparer.Ordinal);
+            foreach (var source in All)
+            {
+                if (set.Contains(source))
+                {
+                    result.Add(source);
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>六项勾选值 → 启用集合（固定优先序）。纯函数，便于离线断言。</summary>
+        internal static List<string> Enabled(
+            bool tvdb,
+            bool tmdb,
+            bool imdb,
+            bool aniList,
+            bool aniDb,
+            bool myAnimeList)
+        {
+            return Normalize(new[]
+            {
+                tvdb ? Tvdb : null,
+                tmdb ? Tmdb : null,
+                imdb ? Imdb : null,
+                aniList ? AniList : null,
+                aniDb ? AniDb : null,
+                myAnimeList ? MyAnimeList : null,
+            });
+        }
+    }
+
+    /// <summary>Emby ProviderIds 里的动漫编号键名（别名依次尝试，字典大小写不敏感）。</summary>
+    internal static class CommunityAnimeProviderKeys
+    {
+        internal static readonly string[] AniList = { "AniList", "anilist" };
+        internal static readonly string[] AniDb = { "AniDB", "anidb" };
+        internal static readonly string[] MyAnimeList = { "MyAnimeList", "MyAnimelist", "MAL", "mal" };
     }
 
     /// <summary>
@@ -66,6 +130,15 @@ namespace ViewMate.Community
         public int? TvdbId { get; set; }
 
         public string ImdbId { get; set; }
+
+        /// <summary>AniList 条目编号（Emby Anime 插件写入，正整数）。</summary>
+        public int? AniListId { get; set; }
+
+        /// <summary>AniDB 条目编号（Emby Anime 插件写入，正整数）。</summary>
+        public int? AniDbId { get; set; }
+
+        /// <summary>MyAnimeList 条目编号（Emby Anime 插件写入，正整数）。</summary>
+        public int? MyAnimeListId { get; set; }
 
         public int? Season { get; set; }
 

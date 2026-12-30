@@ -186,9 +186,11 @@ namespace ViewMate.Community
                     }
 
                     var api = Plugin.ChapterMarkerApi;
-                    var introStart = api?.GetIntroStart(item);
-                    var introEnd = api?.GetIntroEnd(item);
-                    var credits = api?.GetCreditsStart(item);
+                    // 只打包本地检测值（#ECS）：社区写入值（#VMDB）与内嵌章节映射值（#VMCH）不打包。
+                    var markers = api?.GetEcsMarkerValues(item);
+                    var introStart = markers?.IntroStart;
+                    var introEnd = markers?.IntroEnd;
+                    var credits = markers?.CreditsStart;
 
                     if (!introStart.HasValue && !credits.HasValue)
                     {

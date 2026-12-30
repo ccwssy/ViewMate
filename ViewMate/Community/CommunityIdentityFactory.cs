@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
@@ -41,6 +42,8 @@ namespace ViewMate.Community
             };
 
             ApplyIds(identity, series, episode);
+            // 动漫编号：剧集先读所属 Season 的 ProviderIds，再退回 Series；不读 Episode 自身。
+            ApplyAnimeIds(identity, episode.Season?.ProviderIds, series?.ProviderIds);
 
             // v4 的集序与钉集参数：必须在 ApplyIds 之后（剧 tvdb id 用来判定「集 id 是否与剧相同」），
             // 且在 BuildCacheKey 之前（两者都要进缓存键）。
@@ -51,7 +54,7 @@ namespace ViewMate.Community
                 identity.TvdbEpisodeId = episodeTvdbId;
             }
 
-            identity.CacheKey = BuildCacheKey(identity, "tv");
+            identity.CacheKey = BuildCacheKey(identity, "tv", CommunityOptions.EnabledScrapeSources());
             return identity;
         }
 
@@ -71,7 +74,8 @@ namespace ViewMate.Community
             };
 
             ApplyIds(identity, movie, movie);
-            identity.CacheKey = BuildCacheKey(identity, "movie");
+            ApplyAnimeIds(identity, movie.ProviderIds, null);
+            identity.CacheKey = BuildCacheKey(identity, "movie", CommunityOptions.EnabledScrapeSources());
             return identity;
         }
 
@@ -99,6 +103,52 @@ namespace ViewMate.Community
         }
 
         /// <summary>
+        /// 动漫编号：主字典（剧集为所属 Season，电影为自身）优先，没有再取备字典（所属 Series）；
+        /// 键名按别名依次尝试，非法/0 当 null。
+        /// </summary>
+        private static void ApplyAnimeIds(
+            CommunityIdentity identity,
+            IDictionary<string, string> primary,
+            IDictionary<string, string> fallback)
+        {
+            identity.AniListId = ResolveAnimeId(primary, fallback, CommunityAnimeProviderKeys.AniList);
+            identity.AniDbId = ResolveAnimeId(primary, fallback, CommunityAnimeProviderKeys.AniDb);
+            identity.MyAnimeListId = ResolveAnimeId(primary, fallback, CommunityAnimeProviderKeys.MyAnimeList);
+        }
+
+        /// <summary>从两级 ProviderIds 字典按别名读一个动漫编号（纯函数，便于离线断言）。</summary>
+        internal static int? ResolveAnimeId(
+            IDictionary<string, string> primary,
+            IDictionary<string, string> fallback,
+            string[] keys)
+        {
+            var id = ReadAnimeId(primary, keys);
+            return id ?? ReadAnimeId(fallback, keys);
+        }
+
+        private static int? ReadAnimeId(IDictionary<string, string> providerIds, string[] keys)
+        {
+            if (providerIds == null || keys == null)
+            {
+                return null;
+            }
+
+            foreach (var key in keys)
+            {
+                if (providerIds.TryGetValue(key, out var value))
+                {
+                    var id = ParseId(value);
+                    if (id.HasValue)
+                    {
+                        return id;
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
         /// 集序 → v4 <c>mapping</c> 的取值。只认 Dvd / Absolute 两种，值写死；
         /// 不做别名猜测（v4 对未知拼写返回 400），其它（含 Aired / default）一律 null（= 不传 mapping）。
         /// </summary>
@@ -121,31 +171,18 @@ namespace ViewMate.Community
         }
 
         /// <summary>
-        /// 缓存键：{site}_{id 类型}:{值}_{movie|tv}[_s{季}_e{集}][_o{集序}][_ep{集 tvdb id}]。
-        /// id 段优先序与请求一致：tvdb → tmdb → imdb（v4 以 TVDB 为身份）。
+        /// 缓存键：{site}_{id 类型}:{值}_{movie|tv}[_s{季}_e{集}][_o{集序}][_ep{集 tvdb id}]_src{启用源集合}。
+        /// id 段取启用集合内按优先序第一个有值的源：tvdb → tmdb → imdb → anilist → anidb → mal。
+        /// 启用集合段保证改勾选后不复用旧缓存；始终存在（空集合为 _srcnone），与旧版无 _src 段的键不同。
         /// 剧集额外带集序与钉集 id —— 同一集的不同发行版/不同编号必须落在不同键上。
         /// </summary>
-        internal static string BuildCacheKey(CommunityIdentity identity, string type)
+        internal static string BuildCacheKey(
+            CommunityIdentity identity,
+            string type,
+            IEnumerable<string> enabledSources)
         {
-            string idPart;
-            if (identity.TvdbId.HasValue)
-            {
-                idPart = "tvdb:" + identity.TvdbId.Value.ToString(CultureInfo.InvariantCulture);
-            }
-            else if (identity.TmdbId.HasValue)
-            {
-                idPart = "tmdb:" + identity.TmdbId.Value.ToString(CultureInfo.InvariantCulture);
-            }
-            else if (!string.IsNullOrWhiteSpace(identity.ImdbId))
-            {
-                idPart = "imdb:" + identity.ImdbId;
-            }
-            else
-            {
-                idPart = "none";
-            }
-
-            var key = identity.Source + "_" + idPart + "_" + type;
+            var enabled = CommunityScrapeSources.Normalize(enabledSources);
+            var key = identity.Source + "_" + BuildIdentityKeyPart(identity, enabled) + "_" + type;
             if (!identity.IsMovie && identity.Season.HasValue && identity.Episode.HasValue)
             {
                 key += "_s" + identity.Season.Value.ToString(CultureInfo.InvariantCulture)
@@ -165,7 +202,52 @@ namespace ViewMate.Community
                 }
             }
 
-            return key;
+            return key + "_src" + BuildEnabledSourcesSegment(enabled);
+        }
+
+        /// <summary>启用刮削源集合 → 缓存键片段（固定优先序；空集合为 "none"）。</summary>
+        internal static string BuildEnabledSourcesSegment(IEnumerable<string> enabledSources)
+        {
+            var enabled = CommunityScrapeSources.Normalize(enabledSources);
+            return enabled.Count == 0 ? "none" : string.Join("+", enabled);
+        }
+
+        private static string BuildIdentityKeyPart(CommunityIdentity identity, List<string> enabled)
+        {
+            foreach (var source in enabled)
+            {
+                if (source == CommunityScrapeSources.Tvdb && identity.TvdbId.HasValue)
+                {
+                    return "tvdb:" + identity.TvdbId.Value.ToString(CultureInfo.InvariantCulture);
+                }
+
+                if (source == CommunityScrapeSources.Tmdb && identity.TmdbId.HasValue)
+                {
+                    return "tmdb:" + identity.TmdbId.Value.ToString(CultureInfo.InvariantCulture);
+                }
+
+                if (source == CommunityScrapeSources.Imdb && !string.IsNullOrWhiteSpace(identity.ImdbId))
+                {
+                    return "imdb:" + identity.ImdbId;
+                }
+
+                if (source == CommunityScrapeSources.AniList && identity.AniListId.HasValue)
+                {
+                    return "anilist:" + identity.AniListId.Value.ToString(CultureInfo.InvariantCulture);
+                }
+
+                if (source == CommunityScrapeSources.AniDb && identity.AniDbId.HasValue)
+                {
+                    return "anidb:" + identity.AniDbId.Value.ToString(CultureInfo.InvariantCulture);
+                }
+
+                if (source == CommunityScrapeSources.MyAnimeList && identity.MyAnimeListId.HasValue)
+                {
+                    return "mal:" + identity.MyAnimeListId.Value.ToString(CultureInfo.InvariantCulture);
+                }
+            }
+
+            return "none";
         }
 
         /// <summary>
