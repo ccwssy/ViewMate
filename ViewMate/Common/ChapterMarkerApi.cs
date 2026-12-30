@@ -59,7 +59,20 @@ namespace ViewMate.Common
         /// </summary>
         public (long? IntroStart, long? IntroEnd, long? CreditsStart) GetEcsMarkerValues(BaseItem item)
         {
-            var chapters = GetChapters(item);
+            return SelectEcsMarkerValues(GetChapters(item));
+        }
+
+        /// <summary>
+        /// 从章节列表里挑出三个「本项目 #ECS」标记的值（纯函数，便于离线断言）。
+        /// 只认名称以 #ECS 结尾、且 MarkerType 对应的章节；其它后缀（#VMCH / #VMDB / 别的工具）不算。
+        /// </summary>
+        internal static (long? IntroStart, long? IntroEnd, long? CreditsStart) SelectEcsMarkerValues(IEnumerable<ChapterInfo> chapters)
+        {
+            if (chapters == null)
+            {
+                return (null, null, null);
+            }
+
             return (
                 FindOursMarker(chapters, MarkerType.IntroStart),
                 FindOursMarker(chapters, MarkerType.IntroEnd),
@@ -376,7 +389,7 @@ namespace ViewMate.Common
         private static bool IsMarkerOurs(ChapterInfo c) =>
             c.Name != null && c.Name.EndsWith(MarkerSuffix);
 
-        private static long? FindOursMarker(List<ChapterInfo> chapters, MarkerType type)
+        private static long? FindOursMarker(IEnumerable<ChapterInfo> chapters, MarkerType type)
         {
             var chapter = chapters.FirstOrDefault(c => c.MarkerType == type && IsMarkerOurs(c));
             return chapter?.StartPositionTicks;

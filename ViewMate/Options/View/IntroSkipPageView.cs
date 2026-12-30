@@ -2,6 +2,7 @@ using Emby.Web.GenericEdit.Elements;
 using MediaBrowser.Model.Plugins;
 using MediaBrowser.Model.Plugins.UI.Views;
 using System;
+using System.Collections.Generic;
 using System.Text.Json;
 using System.Threading.Tasks;
 using ViewMate.Community;
@@ -200,7 +201,7 @@ namespace ViewMate.Options.View
 
         /// <summary>
         /// 社区状态行：社区增强关闭时显示「社区数据未启用」，
-        /// 开启时显示「获取：开/关 ｜ 共享：开/关 ｜ Key：已配置/未配置」。
+        /// 开启时显示「获取：开/关 ｜ 共享：开/关 ｜ 刮削源：… ｜ Key：已配置/未配置」。
         /// 必须非 null（客户端 spinner）。
         /// </summary>
         private void ApplyCommunityStatus()
@@ -215,11 +216,10 @@ namespace ViewMate.Options.View
                 return;
             }
 
-            var summary = string.Format(
-                System.Globalization.CultureInfo.CurrentCulture,
-                Resources.Community_StatusSummary,
+            var summary = FormatCommunitySummary(
                 Options.EnableCommunityFetch ? Resources.Community_State_On : Resources.Community_State_Off,
                 CommunityOptions.ShareEnabled ? Resources.Community_State_On : Resources.Community_State_Off,
+                DescribeScrapeSources(CommunityOptions.EnabledScrapeSources()),
                 DescribeKeys());
 
             Options.CommunityStatus = new StatusItem(
@@ -241,6 +241,27 @@ namespace ViewMate.Options.View
                 Resources.Community_ProviderStatusTitle,
                 CommunityMarkerProvider.DescribeMissingProviderLibraries(missing),
                 missing.Count > 0 ? ItemStatus.Warning : ItemStatus.Succeeded);
+        }
+
+        /// <summary>社区状态行文本（纯函数，便于离线断言）。</summary>
+        internal static string FormatCommunitySummary(string fetch, string shared, string sources, string key)
+        {
+            return string.Format(
+                System.Globalization.CultureInfo.CurrentCulture,
+                Resources.Community_StatusSummary,
+                fetch,
+                shared,
+                sources,
+                key);
+        }
+
+        /// <summary>刮削源段文本：按固定优先序把启用项以 / 连接；一个都没勾选时显示「未勾选」。</summary>
+        internal static string DescribeScrapeSources(IEnumerable<string> sources)
+        {
+            var list = sources == null ? new List<string>() : new List<string>(sources);
+            return list.Count == 0
+                ? Resources.Community_Source_None
+                : string.Join("/", list);
         }
 
         private static string DescribeKeys()
