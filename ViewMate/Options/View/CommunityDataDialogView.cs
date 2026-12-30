@@ -29,6 +29,12 @@ namespace ViewMate.Options.View
             var share = Plugin.Instance?.MainOptionsStore?.GetOptions()?.CommunityShareOptions ?? new CommunityShareOptions();
             ContentData = new CommunityDataDialogOptions
             {
+                EnableTvdbSource = share.EnableTvdbSource,
+                EnableTmdbSource = share.EnableTmdbSource,
+                EnableImdbSource = share.EnableImdbSource,
+                EnableAniListSource = share.EnableAniListSource,
+                EnableAniDbSource = share.EnableAniDbSource,
+                EnableMyAnimeListSource = share.EnableMyAnimeListSource,
                 EnableCommunityShare = share.EnableCommunityShare,
                 TheIntroDbApiKey = share.TheIntroDbApiKey ?? string.Empty,
                 IntroDbApiKey = share.IntroDbApiKey ?? string.Empty,
@@ -67,6 +73,12 @@ namespace ViewMate.Options.View
         {
             var share = new CommunityShareOptions
             {
+                EnableTvdbSource = Options.EnableTvdbSource,
+                EnableTmdbSource = Options.EnableTmdbSource,
+                EnableImdbSource = Options.EnableImdbSource,
+                EnableAniListSource = Options.EnableAniListSource,
+                EnableAniDbSource = Options.EnableAniDbSource,
+                EnableMyAnimeListSource = Options.EnableMyAnimeListSource,
                 EnableCommunityShare = Options.EnableCommunityShare,
                 TheIntroDbApiKey = (Options.TheIntroDbApiKey ?? string.Empty).Trim(),
                 IntroDbApiKey = (Options.IntroDbApiKey ?? string.Empty).Trim(),
@@ -113,6 +125,18 @@ namespace ViewMate.Options.View
 
                     Options.EnableCommunityShare = FormDataReader.ReadBool(
                         root, nameof(Options.EnableCommunityShare), Options.EnableCommunityShare);
+                    Options.EnableTvdbSource = FormDataReader.ReadBool(
+                        root, nameof(Options.EnableTvdbSource), Options.EnableTvdbSource);
+                    Options.EnableTmdbSource = FormDataReader.ReadBool(
+                        root, nameof(Options.EnableTmdbSource), Options.EnableTmdbSource);
+                    Options.EnableImdbSource = FormDataReader.ReadBool(
+                        root, nameof(Options.EnableImdbSource), Options.EnableImdbSource);
+                    Options.EnableAniListSource = FormDataReader.ReadBool(
+                        root, nameof(Options.EnableAniListSource), Options.EnableAniListSource);
+                    Options.EnableAniDbSource = FormDataReader.ReadBool(
+                        root, nameof(Options.EnableAniDbSource), Options.EnableAniDbSource);
+                    Options.EnableMyAnimeListSource = FormDataReader.ReadBool(
+                        root, nameof(Options.EnableMyAnimeListSource), Options.EnableMyAnimeListSource);
                     Options.TheIntroDbApiKey = FormDataReader.ReadString(
                         root, nameof(Options.TheIntroDbApiKey), Options.TheIntroDbApiKey);
                     Options.IntroDbApiKey = FormDataReader.ReadString(
