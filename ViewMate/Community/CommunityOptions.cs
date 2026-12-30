@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using ViewMate.Options;
 
 namespace ViewMate.Community
@@ -31,5 +32,26 @@ namespace ViewMate.Community
 
         /// <summary>IntroDB key（可为空：查询免 key，仅提交需要）。</summary>
         internal static string IntroDbKey => (Share?.IntroDbApiKey ?? string.Empty).Trim();
+
+        /// <summary>
+        /// 启用的刮削源（固定优先序 = TheIntroDB 查询候选顺序）。
+        /// 缺字段的旧 JSON 按默认值：tvdb/tmdb/imdb 开，动漫三项关。
+        /// </summary>
+        internal static List<string> EnabledScrapeSources()
+        {
+            var share = Share;
+            if (share == null)
+            {
+                return CommunityScrapeSources.Enabled(true, true, true, false, false, false);
+            }
+
+            return CommunityScrapeSources.Enabled(
+                share.EnableTvdbSource,
+                share.EnableTmdbSource,
+                share.EnableImdbSource,
+                share.EnableAniListSource,
+                share.EnableAniDbSource,
+                share.EnableMyAnimeListSource);
+        }
     }
 }
