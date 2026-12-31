@@ -130,12 +130,6 @@ namespace ViewMate.Options.Store
                 about.VersionInfoList = null;
             }
 
-            var versionCheck = options.VersionCheckOptions;
-            if (versionCheck != null)
-            {
-                versionCheck.TriggerManualCheck = false;
-            }
-
             var strmProbe = options.StrmProbeOptions;
             if (strmProbe != null)
             {
