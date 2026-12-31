@@ -342,6 +342,30 @@ namespace ViewMate.Options.View
             }
         }
 
+        /// <summary>毫秒 → 时分秒文本（无前导零；不足 1 分钟只显示秒；0 → 0秒）。</summary>
+        internal static string FormatDurationMs(long durationMs)
+        {
+            var totalSeconds = durationMs < 0 ? 0 : durationMs / 1000;
+            var seconds = totalSeconds % 60;
+            var totalMinutes = totalSeconds / 60;
+            var minutes = totalMinutes % 60;
+            var hours = totalMinutes / 60;
+            if (hours > 0)
+            {
+                return hours.ToString(CultureInfo.InvariantCulture) + "时"
+                    + minutes.ToString(CultureInfo.InvariantCulture) + "分"
+                    + seconds.ToString(CultureInfo.InvariantCulture) + "秒";
+            }
+
+            if (totalMinutes > 0)
+            {
+                return minutes.ToString(CultureInfo.InvariantCulture) + "分"
+                    + seconds.ToString(CultureInfo.InvariantCulture) + "秒";
+            }
+
+            return seconds.ToString(CultureInfo.InvariantCulture) + "秒";
+        }
+
         private void BuildStatuses(string notice, ItemStatus noticeStatus)
         {
             var service = Plugin.StrmProbe;
@@ -420,7 +444,7 @@ namespace ViewMate.Options.View
                     lastRound.Success,
                     lastRound.Failed,
                     lastRound.Skipped,
-                    lastRound.DurationMs);
+                    FormatDurationMs(lastRound.DurationMs));
                 if (lastRound.Canceled) text += " " + Resources.StrmProbe_RoundCanceled;
                 if (!string.IsNullOrEmpty(lastRound.AbortedReason))
                 {

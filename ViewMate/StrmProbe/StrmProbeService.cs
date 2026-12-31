@@ -2240,7 +2240,7 @@ namespace ViewMate.StrmProbe
                     {
                         outcome.Deleted++;
                         if (one.FolderRemoved) outcome.FolderRemoved++;
-                        _logger?.Info("[StrmProbe] cleanup deleted: {0} folderRemoved={1}", path, one.FolderRemoved);
+                        _logger?.Info("[StrmProbe] cleanup deleted: {0} folderRemoved={1} reason={2}", path, one.FolderRemoved, one.Reason);
                     }
                     else
                     {
@@ -2392,7 +2392,10 @@ namespace ViewMate.StrmProbe
                 return result;
             }
 
-            if (!File.Exists(path))
+            // 悬空符号链接：链接本身存在但目标已不存在，按「可删的失效 .strm」处理，
+            // 跳过内容读取/哈希/重探，直接走后面的正常删除路径（删链接本身）。
+            var danglingSymlink = StrmProbeUrl.IsDanglingSymlink(path);
+            if (!danglingSymlink && !File.Exists(path))
             {
                 StrmProbeStateStore.RemoveEntry(path);
                 result.Reason = "strm file missing";
@@ -2421,34 +2424,44 @@ namespace ViewMate.StrmProbe
                 return result;
             }
 
-            var content = StrmProbeUrl.ReadAllTextSafe(path);
-            if (content == null)
+            string content = null;
+            if (!danglingSymlink)
             {
-                result.Reason = "strm unreadable";
-                return result;
-            }
+                content = StrmProbeUrl.ReadAllTextSafe(path);
+                if (content == null)
+                {
+                    result.Reason = "strm unreadable";
+                    return result;
+                }
 
-            var firstLine = StrmProbeUrl.FirstNonEmptyLine(content);
-            var hash = StrmProbeUrl.Sha256Hex(firstLine);
-            if (string.IsNullOrEmpty(entry.LastUrlHash)
-                || !string.Equals(hash, entry.LastUrlHash, StringComparison.OrdinalIgnoreCase))
-            {
-                result.Reason = "content hash changed";
-                return result;
-            }
+                var firstLine = StrmProbeUrl.FirstNonEmptyLine(content);
+                var hash = StrmProbeUrl.Sha256Hex(firstLine);
+                if (string.IsNullOrEmpty(entry.LastUrlHash)
+                    || !string.Equals(hash, entry.LastUrlHash, StringComparison.OrdinalIgnoreCase))
+                {
+                    result.Reason = "content hash changed";
+                    return result;
+                }
 
-            // 同轮重新探测一次：可通视为恢复 → 清状态、不删
-            var probeOutcome = await ProbeItemAsync(item, path, ct).ConfigureAwait(false);
-            if (probeOutcome.Success)
-            {
-                result.Reason = "recovered";
-                return result;
-            }
+                // 同轮重新探测一次：可通视为恢复 → 清状态、不删
+                var probeOutcome = await ProbeItemAsync(item, path, ct).ConfigureAwait(false);
+                if (probeOutcome.Success)
+                {
+                    result.Reason = "recovered";
+                    return result;
+                }
 
-            if (!StrmProbeFailKinds.IsHardFailure(probeOutcome.FailKind))
+                if (!StrmProbeFailKinds.IsHardFailure(probeOutcome.FailKind))
+                {
+                    result.Reason = "reprobe transient failure: " + probeOutcome.FailKind;
+                    return result;
+                }
+            }
+            else
             {
-                result.Reason = "reprobe transient failure: " + probeOutcome.FailKind;
-                return result;
+                result.Reason = "dangling symlink";
+                _logger?.Info("[StrmProbe] cleanup dangling symlink, delete link only: {0}",
+                    StrmProbeUrl.SanitizeForLog(path));
             }
 
             if (!TryValidateSafeLibraryPath(path, out var root))
@@ -2552,7 +2565,7 @@ namespace ViewMate.StrmProbe
                 Time = DateTime.UtcNow,
                 Path = path,
                 ItemId = item.Id.ToString("N"),
-                StrmContent = content,
+                StrmContent = content ?? string.Empty,
                 RemovedFiles = audit.RemovedFiles,
                 FolderRemoved = audit.FolderRemoved,
             });

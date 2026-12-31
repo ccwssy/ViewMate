@@ -32,6 +32,8 @@ namespace ViewMate.Options.View
         private int _pageIndex;
         private bool _deletedAny;
         private string _lastResultMessage;
+        private string _lastMessage;
+        private ItemStatus _lastStatus = ItemStatus.None;
 
         public StrmProbeInvalidListDialogView(
             string pluginId,
@@ -73,6 +75,15 @@ namespace ViewMate.Options.View
             }
 
             ApplyFormData(data);
+
+            if (string.Equals(commandId, "StrmRefreshStatus", StringComparison.Ordinal))
+            {
+                // 配置页 5 秒后台刷新（注入脚本点击隐藏刷新按钮）在弹窗打开时仍会把弹窗表单
+                // 数据发到当前视图；框架会先用表单数据回填字段（LabelItem 提交为空），所以这里
+                // 按当前选中/分页状态重建一次，保证分页信息行始终有文本、不发生整行显隐。
+                Rebuild(_lastMessage, _lastStatus);
+                return this;
+            }
 
             if (string.IsNullOrEmpty(commandId))
             {
@@ -450,6 +461,8 @@ namespace ViewMate.Options.View
 
             Options.Rows = list;
             var text = message ?? Resources.StrmProbe_DialogHint;
+            _lastMessage = text;
+            _lastStatus = status;
             Options.MessageStatus = new StatusItem(Resources.StrmProbe_DialogTitle, text, status);
         }
 
