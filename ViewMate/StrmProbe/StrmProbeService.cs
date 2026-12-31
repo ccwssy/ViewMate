@@ -122,6 +122,8 @@ namespace ViewMate.StrmProbe
         private static readonly TimeSpan ReplayMaxWait = TimeSpan.FromMinutes(90);
         /// <summary>待补跑最晚截止：当日 06:00（已过 06:00 则取次日 06:00），与 90 分钟取较早者。</summary>
         private const int ReplayDailyCutoffHour = 6;
+        /// <summary>入库事件延后待补跑检查间隔：首次及此后每 1 分钟一次。</summary>
+        private static readonly TimeSpan PendingEventReplayCheckInterval = TimeSpan.FromMinutes(1);
 
         /// <summary>状态计数/徽标缓存 TTL（页面 5 秒轮询，命中不做库枚举/流查询/File.Exists）。</summary>
         private static readonly TimeSpan StatusBadgesCacheTtl = TimeSpan.FromSeconds(8);
@@ -170,13 +172,15 @@ namespace ViewMate.StrmProbe
         private bool _eventTimerPending;
         private int _eventFiring;
 
+        private readonly object _pendingEventLock = new object();
+        private Timer _pendingEventTimer;
+
         private sealed class EventProbeRequest
         {
             internal string Path { get; set; }
             internal long InternalId { get; set; }
             internal bool ForceReprobe { get; set; }
             internal string Source { get; set; }
-            internal int RetryCount { get; set; }
         }
 
         private sealed class ConnectivityCheckResult
@@ -294,6 +298,7 @@ namespace ViewMate.StrmProbe
             _logger?.Info("[StrmProbe] service started: enabled={0}, autoProbe={1}, scheduled={2}, scheduleTime={3}",
                 o.EnableStrmProbe, o.AutoProbeOnItemAdded, o.EnableScheduledBackfill, normalized);
             RestorePendingScheduledReplay();
+            RestorePendingEventProbes();
             ReArmScheduleTimer();
         }
 
@@ -333,6 +338,7 @@ namespace ViewMate.StrmProbe
                     o.AutoProbeOnItemAdded, o.EnableScheduledBackfill, normalized, GetProbeConcurrency(), o.EnableInvalidCleanup);
                 ReArmScheduleTimer();
                 ArmPendingReplayIfAny();
+                ArmPendingEventProbesIfAny();
             }
         }
 
@@ -837,6 +843,191 @@ namespace ViewMate.StrmProbe
             }
 
             ClearPendingReplay("replay-" + result.ToString().ToLowerInvariant());
+        }
+
+        private void RestorePendingEventProbes()
+        {
+            var pending = StrmProbeStateStore.GetPendingEventProbes();
+            if (pending.Count == 0) return;
+
+            var now = DateTime.UtcNow;
+            var earliest = pending[0].EnqueuedUtc;
+            for (var i = 1; i < pending.Count; i++)
+            {
+                if (pending[i].EnqueuedUtc < earliest) earliest = pending[i].EnqueuedUtc;
+            }
+
+            if (ComputeReplayDeadlineUtc(earliest) <= now)
+            {
+                StrmProbeStateStore.ClearPendingEventProbes();
+                _logger?.Info("[StrmProbe] pending event probes expired on startup; cleared: count={0}", pending.Count);
+                return;
+            }
+
+            _logger?.Info("[StrmProbe] pending event probes restored: count={0}", pending.Count);
+            if (CurrentOptions.EnableStrmProbe)
+            {
+                ArmPendingEventTimer(PendingEventReplayCheckInterval);
+            }
+        }
+
+        private void ArmPendingEventProbesIfAny()
+        {
+            var pending = StrmProbeStateStore.GetPendingEventProbes();
+            if (pending.Count == 0) return;
+            ArmPendingEventTimer(PendingEventReplayCheckInterval);
+        }
+
+        private void ArmPendingEventTimer(TimeSpan delay)
+        {
+            lock (_pendingEventLock)
+            {
+                if (IsDisposed) return;
+                DisposePendingEventTimerLocked();
+                if (delay < TimeSpan.FromSeconds(1)) delay = TimeSpan.FromSeconds(1);
+                _pendingEventTimer = new Timer(OnPendingEventTimerFired, null, delay, Timeout.InfiniteTimeSpan);
+            }
+        }
+
+        private void DisposePendingEventTimer()
+        {
+            lock (_pendingEventLock)
+            {
+                DisposePendingEventTimerLocked();
+            }
+        }
+
+        private void DisposePendingEventTimerLocked()
+        {
+            var t = _pendingEventTimer;
+            _pendingEventTimer = null;
+            if (t != null)
+            {
+                try { t.Dispose(); } catch { }
+            }
+        }
+
+        private void OnPendingEventTimerFired(object state)
+        {
+            if (IsDisposed) return;
+            Task.Run(async () =>
+            {
+                try
+                {
+                    await CheckPendingEventProbesAsync().ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    // 取消：pending 保留，下次启动/周期继续
+                }
+                catch (Exception ex)
+                {
+                    _logger?.Warn("[StrmProbe] pending event probes check error: {0}", StrmProbeUrl.SanitizeForLog(ex.Message));
+                }
+            });
+        }
+
+        private async Task CheckPendingEventProbesAsync()
+        {
+            if (IsDisposed) return;
+
+            var pending = StrmProbeStateStore.GetPendingEventProbes();
+            if (pending.Count == 0) return;
+
+            if (Interlocked.CompareExchange(ref _eventFiring, 1, 0) != 0)
+            {
+                _logger?.Info("[StrmProbe] pending event probes check: event probe batch running; waiting (count={0})", pending.Count);
+                ArmPendingEventTimer(PendingEventReplayCheckInterval);
+                return;
+            }
+
+            try
+            {
+                var now = DateTime.UtcNow;
+                var active = new List<StrmPendingEventProbe>(pending.Count);
+                var expired = 0;
+                foreach (var item in pending)
+                {
+                    if (ComputeReplayDeadlineUtc(item.EnqueuedUtc) <= now)
+                    {
+                        StrmProbeStateStore.RemovePendingEventProbe(item.Path);
+                        expired++;
+                        continue;
+                    }
+
+                    active.Add(item);
+                }
+
+                if (expired > 0)
+                {
+                    _logger?.Info("[StrmProbe] pending event probes expired: dropped={0} remaining={1}", expired, active.Count);
+                }
+
+                if (active.Count == 0) return;
+
+                if (!CurrentOptions.EnableStrmProbe)
+                {
+                    _logger?.Info("[StrmProbe] pending event probes waiting: service disabled (count={0})", active.Count);
+                    ArmPendingEventTimer(PendingEventReplayCheckInterval);
+                    return;
+                }
+
+                if (IsLibraryScanRunning())
+                {
+                    _logger?.Info("[StrmProbe] pending event probes check: library scan still running; waiting (count={0})", active.Count);
+                    ArmPendingEventTimer(PendingEventReplayCheckInterval);
+                    return;
+                }
+
+                var processed = 0;
+                foreach (var item in active)
+                {
+                    if (IsDisposed) break;
+
+                    var req = new EventProbeRequest
+                    {
+                        Path = item.Path,
+                        InternalId = item.InternalId,
+                        ForceReprobe = item.ForceReprobe,
+                        Source = string.IsNullOrEmpty(item.Source) ? "PendingEvent" : item.Source,
+                    };
+                    try
+                    {
+                        await ProcessEventProbeAsync(req).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // 取消：仍按已处理移除该项
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger?.Warn("[StrmProbe] pending event probe error: {0}", StrmProbeUrl.SanitizeForLog(ex.Message));
+                    }
+                    finally
+                    {
+                        StrmProbeStateStore.RemovePendingEventProbe(item.Path);
+                        processed++;
+                    }
+                }
+
+                _logger?.Info("[StrmProbe] pending event probes flushed: processed={0}", processed);
+                if (StrmProbeStateStore.GetPendingEventProbes().Count > 0)
+                {
+                    ArmPendingEventTimer(PendingEventReplayCheckInterval);
+                }
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _eventFiring, 0);
+                lock (_eventQueueLock)
+                {
+                    if (!_eventQueue.IsEmpty && !_eventTimerPending)
+                    {
+                        _eventTimerPending = true;
+                        try { _eventTimer?.Change(4000, Timeout.Infinite); } catch { }
+                    }
+                }
+            }
         }
 
         // ── 补全/重探轮 ──
@@ -1979,27 +2170,29 @@ namespace ViewMate.StrmProbe
 
                     if (IsLibraryScanRunning())
                     {
-                        var requeued = 0;
+                        var pendingItems = new List<StrmPendingEventProbe>(batch.Count);
+                        var enqueuedUtc = DateTime.UtcNow;
                         foreach (var req in batch.Values)
                         {
-                            if (req.RetryCount < 1)
+                            if (req == null || string.IsNullOrEmpty(req.Path)) continue;
+                            pendingItems.Add(new StrmPendingEventProbe
                             {
-                                req.RetryCount = req.RetryCount + 1;
-                                _eventQueue.Enqueue(req);
-                                requeued++;
-                            }
+                                Path = req.Path,
+                                InternalId = req.InternalId,
+                                ForceReprobe = req.ForceReprobe,
+                                Source = req.Source ?? string.Empty,
+                                EnqueuedUtc = enqueuedUtc,
+                            });
                         }
 
-                        _logger?.Info("[StrmProbe] library scan still running after wait; requeued={0} skipped={1}",
-                            requeued, batch.Count - requeued);
-                        if (requeued > 0)
+                        if (pendingItems.Count > 0)
                         {
-                            lock (_eventQueueLock)
-                            {
-                                _eventTimerPending = true;
-                                try { _eventTimer?.Change(5000, Timeout.Infinite); } catch { }
-                            }
+                            var pendingCount = StrmProbeStateStore.MergePendingEventProbes(pendingItems);
+                            _logger?.Info("[StrmProbe] library scan still running after wait; deferred to pending event probes: count={0} pending={1}",
+                                pendingItems.Count, pendingCount);
+                            ArmPendingEventTimer(PendingEventReplayCheckInterval);
                         }
+
                         return;
                     }
 
@@ -3094,6 +3287,7 @@ namespace ViewMate.StrmProbe
 
             DisposeScheduleTimer();
             DisposeReplayTimer();
+            DisposePendingEventTimer();
             try
             {
                 _eventTimer?.Dispose();
