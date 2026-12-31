@@ -86,7 +86,61 @@ namespace ViewMate.Properties {
                 return ResourceManager.GetString("About_RefreshStatus", resourceCulture);
             }
         }
-        
+
+        /// <summary>
+        ///   查找类似 立即检查 的本地化字符串。
+        /// </summary>
+        public static string About_CheckNow {
+            get {
+                return ResourceManager.GetString("About_CheckNow", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 现在升级 的本地化字符串。
+        /// </summary>
+        public static string About_UpgradeNow {
+            get {
+                return ResourceManager.GetString("About_UpgradeNow", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 升级观影助手？ 的本地化字符串。
+        /// </summary>
+        public static string About_Upgrade_DialogTitle {
+            get {
+                return ResourceManager.GetString("About_Upgrade_DialogTitle", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 将从 GitHub Release 下载 ViewMate v{0} 并替换当前插件（旧版自动备份，失败可回滚）。 的本地化字符串。
+        /// </summary>
+        public static string About_Upgrade_DialogDescription {
+            get {
+                return ResourceManager.GetString("About_Upgrade_DialogDescription", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 ⚠ 安装完成后会自动重启 Emby 服务器：服务将中断约 10–30 秒，正在播放的会话会被中断。 的本地化字符串。
+        /// </summary>
+        public static string About_Upgrade_Warning {
+            get {
+                return ResourceManager.GetString("About_Upgrade_Warning", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 确认升级并重启 的本地化字符串。
+        /// </summary>
+        public static string About_Upgrade_Confirm {
+            get {
+                return ResourceManager.GetString("About_Upgrade_Confirm", resourceCulture);
+            }
+        }
+
         /// <summary>
         ///   查找类似 关于页注入脚本 的本地化字符串。
         /// </summary>
@@ -3457,7 +3511,7 @@ namespace ViewMate.Properties {
             }
         }
         /// <summary>
-        ///   查找类似 {0} ｜ 候选 {1} 成功 {2} 失败 {3} 跳过 {4} 用时 {5}ms 的本地化字符串。
+        ///   查找类似 {0} ｜ 候选 {1} 成功 {2} 失败 {3} 跳过 {4} 用时 {5} 的本地化字符串。
         /// </summary>
         public static string StrmProbe_RoundLine {
             get {

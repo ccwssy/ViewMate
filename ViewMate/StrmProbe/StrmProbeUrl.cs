@@ -43,6 +43,27 @@ namespace ViewMate.StrmProbe
             }
         }
 
+        /// <summary>
+        /// 路径本身是符号链接且链最终指向不存在的目标（悬空链）。
+        /// 纯文件系统判定，不读内容；非链接、目标存在、判定异常一律返回 false。
+        /// </summary>
+        internal static bool IsDanglingSymlink(string path)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(path)) return false;
+                var info = new FileInfo(path);
+                if (string.IsNullOrEmpty(info.LinkTarget)) return false;
+
+                var target = File.ResolveLinkTarget(path, returnFinalTarget: true);
+                return target == null || !target.Exists;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         internal static string FirstNonEmptyLine(string text)
         {
             if (string.IsNullOrEmpty(text)) return string.Empty;
