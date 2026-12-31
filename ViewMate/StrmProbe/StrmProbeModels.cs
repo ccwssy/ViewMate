@@ -114,10 +114,19 @@ namespace ViewMate.StrmProbe
         public string SourceRoundType { get; set; } = string.Empty;
     }
 
+    public sealed class StrmPendingEventProbe
+    {
+        public string Path { get; set; } = string.Empty;
+        public long InternalId { get; set; }
+        public bool ForceReprobe { get; set; }
+        public string Source { get; set; } = string.Empty;
+        public DateTime EnqueuedUtc { get; set; }
+    }
+
     public sealed class StrmStateFile
     {
-        /// <summary>schema 2：新增硬失败独立计数与待补跑状态（schema 1 旧文件按兼容方式读取并迁移）。</summary>
-        public const int CurrentSchemaVersion = 2;
+        /// <summary>schema 3：新增扫描忙时延后的入库事件探测队列；schema 1/2 旧文件按兼容方式读取并迁移。</summary>
+        public const int CurrentSchemaVersion = 3;
 
         public int Version { get; set; } = CurrentSchemaVersion;
         public Dictionary<string, StrmPathState> Entries { get; set; } = new Dictionary<string, StrmPathState>(StringComparer.Ordinal);
@@ -125,6 +134,7 @@ namespace ViewMate.StrmProbe
         public StrmRoundSummary LastRound { get; set; }
         public StrmCleanupSummary LastCleanup { get; set; }
         public StrmPendingScheduledReplay PendingScheduledReplay { get; set; }
+        public List<StrmPendingEventProbe> PendingEventProbes { get; set; } = new List<StrmPendingEventProbe>();
     }
 
     internal sealed class StrmProbeTarget

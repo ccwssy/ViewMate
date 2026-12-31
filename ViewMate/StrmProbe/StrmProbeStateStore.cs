@@ -22,6 +22,7 @@ namespace ViewMate.StrmProbe
         internal const string CleanupLogFileName = "viewmate-strm-probe-cleanup-log.json";
         internal const string CsvFileName = "viewmate-strm-probe-invalid-list.csv";
         internal const int MaxCleanupAuditEntries = 50;
+        internal const int MaxPendingEventProbes = 200;
 
         /// <summary>逐条探测记录的状态落盘节流：距上次落盘满 5 秒，或累计约 50 条脏记录时写盘。</summary>
         private static readonly TimeSpan SaveThrottleInterval = TimeSpan.FromSeconds(5);
@@ -140,11 +141,13 @@ namespace ViewMate.StrmProbe
         /// <summary>
         /// 旧 state 兼容迁移：
         /// - failKind=RedirectError 归一为现行上游临时类（仅读兼容，不再产出）；
-        /// - 旧 schema 条目的硬失败计数按旧 FailCount 回填（软失败为 0，已 ConfirmedInvalid 原样保留）。
+        /// - schema 1 条目的硬失败计数按旧 FailCount 回填（软失败为 0，已 ConfirmedInvalid 原样保留）；v2→v3 不重算。
         /// </summary>
         private static void MigrateLoadedLocked(int fileVersion)
         {
-            var legacySchema = fileVersion < StrmStateFile.CurrentSchemaVersion;
+            var legacySchema = fileVersion < 2;
+            _state.PendingEventProbes ??= new List<StrmPendingEventProbe>();
+            _state.PendingEventProbes.RemoveAll(p => p == null || string.IsNullOrEmpty(p.Path));
             var redirectNormalized = 0;
             var hardMigrated = 0;
             foreach (var entry in _state.Entries.Values)
@@ -170,7 +173,7 @@ namespace ViewMate.StrmProbe
                     fileVersion, redirectNormalized, hardMigrated);
             }
 
-            if (legacySchema || redirectNormalized > 0)
+            if (legacySchema || redirectNormalized > 0 || fileVersion < StrmStateFile.CurrentSchemaVersion)
             {
                 MarkDirtyLocked();
             }
@@ -573,6 +576,110 @@ namespace ViewMate.StrmProbe
             }
         }
 
+        internal static List<StrmPendingEventProbe> GetPendingEventProbes()
+        {
+            lock (Gate)
+            {
+                EnsureLoadedLocked();
+                return _state.PendingEventProbes
+                    .Where(p => p != null && !string.IsNullOrEmpty(p.Path))
+                    .Select(ClonePendingEventProbe)
+                    .ToList();
+            }
+        }
+
+        internal static int MergePendingEventProbes(IEnumerable<StrmPendingEventProbe> items)
+        {
+            if (items == null)
+            {
+                lock (Gate)
+                {
+                    EnsureLoadedLocked();
+                    return _state.PendingEventProbes.Count;
+                }
+            }
+
+            lock (Gate)
+            {
+                EnsureLoadedLocked();
+                var list = _state.PendingEventProbes;
+                var changed = false;
+                foreach (var item in items)
+                {
+                    if (item == null || string.IsNullOrEmpty(item.Path)) continue;
+
+                    var forceReprobe = item.ForceReprobe;
+                    var existingIndex = list.FindIndex(p => p != null
+                        && string.Equals(p.Path, item.Path, StringComparison.Ordinal));
+                    if (existingIndex >= 0)
+                    {
+                        forceReprobe = forceReprobe || list[existingIndex].ForceReprobe;
+                        list.RemoveAt(existingIndex);
+                    }
+
+                    list.Add(new StrmPendingEventProbe
+                    {
+                        Path = item.Path,
+                        InternalId = item.InternalId,
+                        ForceReprobe = forceReprobe,
+                        Source = item.Source ?? string.Empty,
+                        EnqueuedUtc = item.EnqueuedUtc,
+                    });
+                    changed = true;
+                }
+
+                var dropped = 0;
+                while (list.Count > MaxPendingEventProbes)
+                {
+                    list.RemoveAt(0);
+                    dropped++;
+                }
+
+                if (dropped > 0)
+                {
+                    _logger?.Warn("[StrmProbe] pending event probes truncated: dropped={0} limit={1}",
+                        dropped, MaxPendingEventProbes);
+                }
+
+                if (changed || dropped > 0)
+                {
+                    SaveLocked();
+                }
+
+                return list.Count;
+            }
+        }
+
+        internal static bool RemovePendingEventProbe(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+
+            lock (Gate)
+            {
+                EnsureLoadedLocked();
+                var removed = _state.PendingEventProbes.RemoveAll(p => p != null
+                    && string.Equals(p.Path, path, StringComparison.Ordinal));
+                if (removed > 0)
+                {
+                    SaveLocked();
+                    return true;
+                }
+
+                return false;
+            }
+        }
+
+        internal static void ClearPendingEventProbes()
+        {
+            lock (Gate)
+            {
+                EnsureLoadedLocked();
+                if (_state.PendingEventProbes.Count == 0) return;
+                _state.PendingEventProbes.Clear();
+                SaveLocked();
+            }
+        }
+
         internal static void AppendCleanupAudit(StrmCleanupLogEntry entry)
         {
             if (entry == null) return;
@@ -630,6 +737,18 @@ namespace ViewMate.StrmProbe
                 _logger?.Warn("[StrmProbe] 读取失效清理审计日志失败：{0}", ex.Message);
                 return new List<StrmCleanupLogEntry>();
             }
+        }
+
+        private static StrmPendingEventProbe ClonePendingEventProbe(StrmPendingEventProbe p)
+        {
+            return new StrmPendingEventProbe
+            {
+                Path = p.Path ?? string.Empty,
+                InternalId = p.InternalId,
+                ForceReprobe = p.ForceReprobe,
+                Source = p.Source ?? string.Empty,
+                EnqueuedUtc = p.EnqueuedUtc,
+            };
         }
 
         private static StrmPathState CloneEntry(StrmPathState e)
