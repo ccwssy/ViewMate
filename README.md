@@ -78,5 +78,5 @@ docker start embyserver
 ![关于](assets/screenshots/about.png)
 
 - 自动版本检查：启动后及每 24 小时检查 GitHub 最新版本
-- 可在关于页立即检查更新
+- 可在关于页立即检查更新；检测到新版本后支持「现在升级」（下载并替换插件后自动重启 Emby 生效）
 - 显示当前版本、仓库、许可证与上游信息
