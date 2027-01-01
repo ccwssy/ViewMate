@@ -1790,6 +1790,13 @@ namespace ViewMate.StrmProbe
                     using (var request = new HttpRequestMessage(HttpMethod.Get, target.TargetValue))
                     {
                         request.Headers.TryAddWithoutValidation("Range", "bytes=0-0");
+                        // 与 Emby IMediaProbeManager 调用的 ffprobe 使用同一 User-Agent（Lavf/<libavformat 版本>）：
+                        // 上游按 IP + UA 判定「多端并发」，同 UA 即视为同一端，探测诊断不会额外触发临时副本。
+                        var ffprobeUserAgent = GetFfprobeUserAgent();
+                        if (!string.IsNullOrEmpty(ffprobeUserAgent))
+                        {
+                            request.Headers.TryAddWithoutValidation("User-Agent", ffprobeUserAgent);
+                        }
                         using (var response = await client.SendAsync(
                             request,
                             HttpCompletionOption.ResponseHeadersRead,
@@ -1829,6 +1836,47 @@ namespace ViewMate.StrmProbe
                 }
 
                 return (kind, StrmProbeUrl.SanitizeForLog(CollectMessages(ex)));
+            }
+        }
+
+        private static readonly Lazy<string> FfprobeUserAgentLazy =
+            new Lazy<string>(ResolveFfprobeUserAgent, LazyThreadSafetyMode.ExecutionAndPublication);
+
+        /// <summary>
+        /// 取 Emby 探测调用的 ffprobe 默认 User-Agent（Lavf/&lt;libavformat 版本&gt;）。
+        /// 从 ffprobe -version 输出动态解析，不硬编码版本号；解析失败返回空串（诊断请求沿用默认 UA）。
+        /// </summary>
+        private static string GetFfprobeUserAgent() => FfprobeUserAgentLazy.Value;
+
+        private static string ResolveFfprobeUserAgent()
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("ffprobe", "-version")
+                {
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true,
+                };
+                using (var process = Process.Start(psi))
+                {
+                    if (process == null)
+                    {
+                        return string.Empty;
+                    }
+
+                    var output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
+                    process.WaitForExit(5000);
+                    var match = Regex.Match(output, @"libavformat\s+(\d+)\.\s*(\d+)\.\s*(\d+)");
+                    return match.Success
+                        ? string.Format(CultureInfo.InvariantCulture, "Lavf/{0}.{1}.{2}", match.Groups[1].Value, match.Groups[2].Value, match.Groups[3].Value)
+                        : string.Empty;
+                }
+            }
+            catch
+            {
+                return string.Empty;
             }
         }
 
