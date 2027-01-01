@@ -110,6 +110,13 @@ namespace ViewMate.StrmProbe
     {
         private const int MaxWarnPerKindPerRound = 20;
 
+        // 清理结果 Reason 字面量：既有字面量保持不变，新增仅限无库条目删盘 / 文件缺失补删库 / 删库失败保留重试。
+        private const string CleanupReasonEmbyItemMissing = "emby item missing";
+        private const string CleanupReasonItemPathMismatch = "item path mismatch";
+        private const string CleanupReasonItemPathInvalid = "item path invalid";
+        private const string CleanupReasonLibraryItemRemoved = "strm file missing, library item removed";
+        private const string CleanupReasonLibraryDeleteFailed = "library item delete failed, keep state for retry";
+
         private const string RoundTypeScheduled = "Scheduled";
         private const string RoundTypeScheduledTask = "ScheduledTask";
         private const string RoundTypeScheduledReplay = "ScheduledReplay";
@@ -2590,32 +2597,30 @@ namespace ViewMate.StrmProbe
             var danglingSymlink = StrmProbeUrl.IsDanglingSymlink(path);
             if (!danglingSymlink && !File.Exists(path))
             {
-                StrmProbeStateStore.RemoveEntry(path);
-                result.Reason = "strm file missing";
-                return result;
-            }
-
-            var item = ResolveItem(entry);
-            if (item == null)
-            {
-                StrmProbeStateStore.RemoveEntry(path);
-                result.Reason = "emby item missing";
-                return result;
-            }
-
-            try
-            {
-                if (!string.Equals(Path.GetFullPath(item.Path), Path.GetFullPath(path), StringComparison.Ordinal))
+                // 文件已不存在但库中可能仍有条目：只补删库条目（不碰盘）；删库失败保留 state 供下轮重试
+                var remainingItem = ResolveItem(entry);
+                if (remainingItem == null)
                 {
-                    result.Reason = "item path mismatch";
+                    StrmProbeStateStore.RemoveEntry(path);
+                    result.Reason = "strm file missing";
                     return result;
                 }
-            }
-            catch
-            {
-                result.Reason = "item path invalid";
+
+                if (!TryDeleteLibraryItem(remainingItem, path))
+                {
+                    result.Deleted = true;
+                    result.Reason = CleanupReasonLibraryDeleteFailed;
+                    return result;
+                }
+
+                StrmProbeStateStore.RemoveEntry(path);
+                result.Deleted = true;
+                result.Reason = CleanupReasonLibraryItemRemoved;
                 return result;
             }
+
+            // 解析不到一致 item 视为库中无对应条目：不早退、不删状态，盘仍按既有闸门删除
+            var item = ResolveItem(entry);
 
             string content = null;
             if (!danglingSymlink)
@@ -2636,18 +2641,27 @@ namespace ViewMate.StrmProbe
                     return result;
                 }
 
-                // 同轮重新探测一次：可通视为恢复 → 清状态、不删
-                var probeOutcome = await ProbeItemAsync(item, path, ct).ConfigureAwait(false);
-                if (probeOutcome.Success)
+                if (item == null)
                 {
-                    result.Reason = "recovered";
-                    return result;
+                    // 库中无对应条目：探测需要 item 写回，跳过同轮重探；防误删依据 = 已确认失效 + 内容哈希一致
+                    _logger?.Info("[StrmProbe] cleanup without Emby item, delete file only: {0}",
+                        StrmProbeUrl.SanitizeForLog(path));
                 }
-
-                if (!StrmProbeFailKinds.IsHardFailure(probeOutcome.FailKind))
+                else
                 {
-                    result.Reason = "reprobe transient failure: " + probeOutcome.FailKind;
-                    return result;
+                    // 同轮重新探测一次：可通视为恢复 → 清状态、不删
+                    var probeOutcome = await ProbeItemAsync(item, path, ct).ConfigureAwait(false);
+                    if (probeOutcome.Success)
+                    {
+                        result.Reason = "recovered";
+                        return result;
+                    }
+
+                    if (!StrmProbeFailKinds.IsHardFailure(probeOutcome.FailKind))
+                    {
+                        result.Reason = "reprobe transient failure: " + probeOutcome.FailKind;
+                        return result;
+                    }
                 }
             }
             else
@@ -2757,61 +2771,106 @@ namespace ViewMate.StrmProbe
             {
                 Time = DateTime.UtcNow,
                 Path = path,
-                ItemId = item.Id.ToString("N"),
+                ItemId = item?.Id.ToString("N") ?? string.Empty,
                 StrmContent = content ?? string.Empty,
                 RemovedFiles = audit.RemovedFiles,
                 FolderRemoved = audit.FolderRemoved,
             });
 
-            StrmProbeStateStore.RemoveEntry(path);
+            if (item == null)
+            {
+                // 库中无对应条目：只删盘 + 清状态
+                StrmProbeStateStore.RemoveEntry(path);
+                result.Deleted = true;
+                result.FolderRemoved = audit.FolderRemoved;
+                result.Reason = CleanupReasonEmbyItemMissing;
+                return result;
+            }
 
             // 通知 Emby 移除该条目（只针对当前 BaseItem/InternalId，多版本组其它版本不动）
+            if (!TryDeleteLibraryItem(item, path))
+            {
+                // 删库失败不丢 state：条目留在已确认失效列表，下轮因文件缺失走补删库重试
+                result.Deleted = true;
+                result.FolderRemoved = audit.FolderRemoved;
+                result.Reason = CleanupReasonLibraryDeleteFailed;
+                return result;
+            }
+
+            StrmProbeStateStore.RemoveEntry(path);
+            result.Deleted = true;
+            result.FolderRemoved = audit.FolderRemoved;
+            return result;
+        }
+
+        /// <summary>
+        /// 删除与 .strm 对应的 Emby 库条目（不删盘，只删库行与内部 metadata）。 
+        /// 主路径失败时保留 DeleteItems 兜底，但仍返回 false：兜底只删 DB 行不发 ItemRemoved，不算删库成功。
+        /// </summary>
+        private bool TryDeleteLibraryItem(BaseItem item, string path)
+        {
             try
             {
                 var parent = item.GetParent();
                 _libraryManager.DeleteItem(item, new DeleteOptions { DeleteFileLocation = false }, parent, false);
+                return true;
             }
             catch (Exception ex)
             {
-                _logger?.Warn("[StrmProbe] DeleteItem failed, fallback DeleteItems: {0}", StrmProbeUrl.SanitizeForLog(ex.Message));
+                _logger?.Warn("[StrmProbe] DeleteItem failed, fallback DeleteItems: {0} {1}",
+                    StrmProbeUrl.SanitizeForLog(path), StrmProbeUrl.SanitizeForLog(ex.Message));
                 try
                 {
                     _libraryManager.DeleteItems(new[] { item.InternalId });
                 }
                 catch (Exception ex2)
                 {
-                    _logger?.Warn("[StrmProbe] DeleteItems failed: {0}", StrmProbeUrl.SanitizeForLog(ex2.Message));
+                    _logger?.Warn("[StrmProbe] DeleteItems failed: {0} {1}",
+                        StrmProbeUrl.SanitizeForLog(path), StrmProbeUrl.SanitizeForLog(ex2.Message));
                 }
-            }
 
-            result.Deleted = true;
-            result.FolderRemoved = audit.FolderRemoved;
-            return result;
+                return false;
+            }
         }
 
+        /// <summary>
+        /// 解析与 entry 对应的 Emby item：先试 entry.ItemId（GUID），再回退 entry.InternalId；
+        /// 只有 Path 与 entry.Path 一致的候选才算解析成功，不一致的候选跳过继续尝试下一个。
+        /// </summary>
         private BaseItem ResolveItem(StrmPathState entry)
         {
+            string expectedPath;
             try
             {
-                if (entry.InternalId > 0)
-                {
-                    var item = _libraryManager.GetItemById(entry.InternalId);
-                    if (item != null) return item;
-                }
+                expectedPath = Path.GetFullPath(entry.Path);
+            }
+            catch
+            {
+                _logger?.Debug("[StrmProbe] resolve item skipped: reason={0}", CleanupReasonItemPathInvalid);
+                return null;
+            }
 
+            try
+            {
                 if (!string.IsNullOrEmpty(entry.ItemId))
                 {
                     if (Guid.TryParse(entry.ItemId, out var guid))
                     {
                         var item = _libraryManager.GetItemById(guid);
-                        if (item != null) return item;
+                        if (IsMatchingItemPath(item, expectedPath, entry.Path)) return item;
                     }
 
                     if (long.TryParse(entry.ItemId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var id))
                     {
                         var item = _libraryManager.GetItemById(id);
-                        if (item != null) return item;
+                        if (IsMatchingItemPath(item, expectedPath, entry.Path)) return item;
                     }
+                }
+
+                if (entry.InternalId > 0)
+                {
+                    var item = _libraryManager.GetItemById(entry.InternalId);
+                    if (IsMatchingItemPath(item, expectedPath, entry.Path)) return item;
                 }
             }
             catch (Exception ex)
@@ -2820,6 +2879,27 @@ namespace ViewMate.StrmProbe
             }
 
             return null;
+        }
+
+        private bool IsMatchingItemPath(BaseItem item, string expectedFullPath, string entryPath)
+        {
+            if (item == null) return false;
+            try
+            {
+                if (!string.IsNullOrEmpty(item.Path)
+                    && string.Equals(Path.GetFullPath(item.Path), expectedFullPath, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+            catch
+            {
+                // 候选路径无效按不匹配处理
+            }
+
+            _logger?.Debug("[StrmProbe] resolve item skipped: reason={0} itemInternalId={1} path={2}",
+                CleanupReasonItemPathMismatch, item.InternalId, StrmProbeUrl.SanitizeForLog(entryPath));
+            return false;
         }
 
         private bool CanRemoveFolder(string dir, string target, string stem, string[] files)
@@ -2932,17 +3012,8 @@ namespace ViewMate.StrmProbe
             foreach (var item in QueryAllStrmItems())
             {
                 if (item == null || string.IsNullOrEmpty(item.Path)) continue;
-                try
-                {
-                    if (File.Exists(item.Path))
-                    {
-                        live.Add(item.Path);
-                    }
-                }
-                catch
-                {
-                    // 路径无效不计
-                }
+                // 库中仍有该 STRM 条目即保留状态：文件已删但删库失败的条目须留在失效列表供下轮补删库重试
+                live.Add(item.Path);
             }
 
             return live;
@@ -3007,11 +3078,12 @@ namespace ViewMate.StrmProbe
             foreach (var item in items)
             {
                 if (item == null || string.IsNullOrEmpty(item.Path)) continue;
+                // 库中仍有该 STRM 条目即保留状态：文件已删但删库失败的条目须留在失效列表供下轮补删库重试
+                live.Add(item.Path);
                 try
                 {
                     if (File.Exists(item.Path))
                     {
-                        live.Add(item.Path);
                         liveItems.Add(item);
                     }
                 }
